@@ -10,7 +10,7 @@ object GameConstants {
 
     // Pre-allocated pool sizes (strictly exceeding prompt minimums: 220/160/120)
     const val MAX_DAGGERS = 260
-    const val MAX_SPARKS = 200
+    const val MAX_SPARKS = 320
     const val MAX_GEMS = 140
     const val MAX_SQUIDS = 8
     const val MAX_SKULL1 = 80
@@ -198,6 +198,7 @@ class SparkEntity {
     var dirY = 0f
     var dirZ = 1f
     var spinPhase = 0f
+    var fxKind = 0 // 0 = TrailStyle, 1 = expanding RING_BURST, 2 = directional STREAK
 }
 
 class GemEntity {

@@ -72,6 +72,7 @@ data class DeathBreakdown(
     val necroKills: Int = 0,
     val bossKills: Int = 0,
     val gemsCollected: Int = 0,
+    val gemsBankEarned: Int = 0,
     val waveReached: Int = 1,
     val peakTier: Int = 1,
     val perksTaken: Int = 0,
@@ -158,7 +159,8 @@ data class RunRecord(
     val bestCombo: Int,
     val wave: Int,
     val score: Int = computeRunScore(timeSeconds, wave, kills, bestCombo, bossesDefeated = 0, peakTier = 1),
-    val bossesDefeated: Int = 0
+    val bossesDefeated: Int = 0,
+    val gemsCollected: Int = 0
 ) {
     val medal: MedalTier
         get() = MedalTier.fromSeconds(timeSeconds)
@@ -182,6 +184,8 @@ data class GameSettings(
     val weaponStyles: Map<WeaponStyleSlot, WeaponSlotStyle> = defaultWeaponStyles(),
     val bestComboRecord: Int = 0,
     val bestScoreRecord: Int = 0,
+    val gemBank: Int = 0,
+    val metaUpgrades: Map<MetaUpgrade, Int> = emptyMap(),
     val topRuns: List<RunRecord> = emptyList(),
     val touchPreset: TouchLayoutPreset = TouchLayoutPreset.STANDARD,
     val touchScale: Float = 1.0f,
@@ -214,6 +218,17 @@ data class HudSnapshot(
     val perkChoices: List<String> = emptyList(),
     val perkChoiceIds: List<String> = emptyList(),
     val perkChoiceDescs: List<String> = emptyList(),
+    val activePerks: List<ActivePerkEntry> = emptyList(),
+    val damageBonusPct: Int = 0,
+    val speedBonusPct: Int = 0,
+    val fireRateBonusPct: Int = 0,
+    val magnetBonusPct: Int = 0,
+    val arenaEventTitle: String = "",
+    val arenaEventDesc: String = "",
+    val arenaEventRemaining: Float = 0f,
+    val arenaEventR: Float = 1f,
+    val arenaEventG: Float = 0.42f,
+    val arenaEventB: Float = 0.1f,
     val hitMarkerPulse: Float = 0f,
     val weakPointPulse: Float = 0f,
     val levelUpPulse: Float = 0f,
@@ -271,6 +286,8 @@ class SettingsRepository(private val context: Context) {
         val WEAPON_STYLES = stringPreferencesKey("weapon_styles_v1")
         val BEST_COMBO = intPreferencesKey("best_combo_record")
         val BEST_SCORE = intPreferencesKey("best_score_record")
+        val GEM_BANK = intPreferencesKey("gem_bank")
+        val META_UPGRADES = stringPreferencesKey("meta_upgrades_v1")
         val TOP_RUNS = stringPreferencesKey("top_runs_v1")
         val TOUCH_PRESET = stringPreferencesKey("touch_layout_preset")
         val TOUCH_SCALE = floatPreferencesKey("touch_scale")
@@ -319,6 +336,8 @@ class SettingsRepository(private val context: Context) {
             weaponStyles = decodeWeaponStyles(this[Keys.WEAPON_STYLES]),
             bestComboRecord = this[Keys.BEST_COMBO] ?: 0,
             bestScoreRecord = this[Keys.BEST_SCORE] ?: 0,
+            gemBank = (this[Keys.GEM_BANK] ?: 0).coerceAtLeast(0),
+            metaUpgrades = decodeMetaUpgrades(this[Keys.META_UPGRADES]),
             topRuns = decodeTopRuns(this[Keys.TOP_RUNS]),
             touchPreset = preset,
             touchScale = (this[Keys.TOUCH_SCALE] ?: 1.0f).coerceIn(0.75f, 1.35f),
@@ -349,8 +368,9 @@ class SettingsRepository(private val context: Context) {
         }
     }
 
-    suspend fun saveRunRecord(record: RunRecord): List<RunRecord> {
+    suspend fun saveRunRecord(record: RunRecord): Pair<List<RunRecord>, Int> {
         var updated: List<RunRecord> = emptyList()
+        var newGemBank = 0
         context.infernalDataStore.edit { prefs ->
             val current = decodeTopRuns(prefs[Keys.TOP_RUNS])
             updated = (current + record).sortedByDescending { it.score }.take(5)
@@ -363,8 +383,28 @@ class SettingsRepository(private val context: Context) {
             if (record.score > bestScore) {
                 prefs[Keys.BEST_SCORE] = record.score
             }
+            val curBank = (prefs[Keys.GEM_BANK] ?: 0).coerceAtLeast(0)
+            newGemBank = curBank + record.gemsCollected.coerceAtLeast(0)
+            prefs[Keys.GEM_BANK] = newGemBank
         }
-        return updated
+        return updated to newGemBank
+    }
+
+    suspend fun purchaseUpgrade(upgrade: MetaUpgrade): Pair<Int, Map<MetaUpgrade, Int>>? {
+        var result: Pair<Int, Map<MetaUpgrade, Int>>? = null
+        context.infernalDataStore.edit { prefs ->
+            val curBank = (prefs[Keys.GEM_BANK] ?: 0).coerceAtLeast(0)
+            val curMap = decodeMetaUpgrades(prefs[Keys.META_UPGRADES]).toMutableMap()
+            val curLvl = curMap[upgrade] ?: 0
+            val cost = upgrade.costForNextLevel(curLvl) ?: return@edit
+            if (curBank < cost) return@edit
+            val nextBank = curBank - cost
+            curMap[upgrade] = curLvl + 1
+            prefs[Keys.GEM_BANK] = nextBank
+            prefs[Keys.META_UPGRADES] = encodeMetaUpgrades(curMap)
+            result = nextBank to curMap
+        }
+        return result
     }
 
     suspend fun saveBestTimeIfGreater(timeSeconds: Double): Boolean {
@@ -414,6 +454,8 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.WEAPON_STYLES] = encodeWeaponStyles(next.weaponStyles)
             prefs[Keys.BEST_COMBO] = next.bestComboRecord
             prefs[Keys.BEST_SCORE] = next.bestScoreRecord
+            prefs[Keys.GEM_BANK] = next.gemBank.coerceAtLeast(0)
+            prefs[Keys.META_UPGRADES] = encodeMetaUpgrades(next.metaUpgrades)
             prefs[Keys.TOP_RUNS] = encodeTopRuns(next.topRuns)
             prefs[Keys.TOUCH_PRESET] = next.touchPreset.name
             prefs[Keys.TOUCH_SCALE] = next.touchScale.coerceIn(0.75f, 1.35f)

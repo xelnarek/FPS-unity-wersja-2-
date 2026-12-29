@@ -2,11 +2,14 @@ package com.example.game.engine
 
 import com.example.game.audio.GameHaptics
 import com.example.game.audio.ProceduralAudioEngine
+import com.example.game.data.ActivePerkEntry
+import com.example.game.data.ArenaEventType
 import com.example.game.data.DeathBreakdown
 import com.example.game.data.DeathReason
 import com.example.game.data.GamePhase
 import com.example.game.data.HudSnapshot
 import com.example.game.data.MedalTier
+import com.example.game.data.MetaUpgrade
 import com.example.game.data.RunRecord
 import com.example.game.math.Vec3
 import kotlin.math.PI
@@ -66,6 +69,9 @@ class GameSimulation(
 
         override fun spawnBurst(x: Float, y: Float, z: Float, count: Int, r: Float, g: Float, b: Float, speed: Float) =
             this@GameSimulation.spawnBurst(x, y, z, count, r, g, b, speed)
+
+        override fun spawnFinisher(x: Float, y: Float, z: Float, r: Float, g: Float, b: Float, heavy: Boolean) =
+            this@GameSimulation.spawnFinisherExplosion(x, y, z, r, g, b, heavy)
 
         override fun spawnEnemyBolt(x: Float, y: Float, z: Float, tx: Float, ty: Float, tz: Float, speed: Float) =
             this@GameSimulation.spawnEnemyBolt(x, y, z, tx, ty, tz, speed)
@@ -238,6 +244,22 @@ class GameSimulation(
     private var enemyBoltCursor = 0
     private var powerUpCursor = 0
 
+    // Meta-progression & Arena Events
+    @Volatile private var metaLevels: Map<MetaUpgrade, Int> = emptyMap()
+    private var startingBonusGems = 0
+    private var lastGemsBankEarned = 0
+    private var activeArenaEvent: ArenaEventType? = null
+    private var arenaEventRemaining = 0f
+    private var nextArenaEventTimer = 24.0f
+    private var gemStormAccum = 0f
+
+    fun setMetaUpgrades(levels: Map<MetaUpgrade, Int>) {
+        metaLevels = levels
+    }
+
+    private fun metaLevel(upgrade: MetaUpgrade): Int =
+        (metaLevels[upgrade] ?: 0).coerceIn(0, upgrade.maxLevel)
+
     private fun perkCount(type: PerkType): Int {
         var n = 0
         for (p in activePerks) if (p == type) n++
@@ -250,6 +272,15 @@ class GameSimulation(
     fun getWardCharges(): Int = wardCharges
     fun getTimeRiftRemaining(): Float = timeRiftRemaining
     fun getOverdriveRemaining(): Float = overdriveRemaining
+    fun getArenaEventRemaining(): Float = arenaEventRemaining
+    fun getArenaEventColor(outRgb: FloatArray): Boolean {
+        val ev = activeArenaEvent ?: return false
+        if (arenaEventRemaining <= 0.01f) return false
+        outRgb[0] = ev.r
+        outRgb[1] = ev.g
+        outRgb[2] = ev.b
+        return true
+    }
 
     fun cycleWeapon() {
         val next = (activeWeapon.ordinal + 1) % WeaponMode.entries.size
@@ -468,7 +499,7 @@ class GameSimulation(
         pendingPerkChoices = emptyList()
         lastPerkWave = 1
         perksTaken = 0
-        wardCharges = 0
+        wardCharges = metaLevel(MetaUpgrade.SOUL_WARD)
         wardInvulnTimer = 0f
         overdriveRemaining = 0f
         timeRiftRemaining = 0f
@@ -476,8 +507,20 @@ class GameSimulation(
         powerUpBannerPulse = 0f
         novaFlash = 0f
 
-        powerTier = 1
-        totalGemsCollected = 0
+        activeArenaEvent = null
+        arenaEventRemaining = 0f
+        nextArenaEventTimer = 24.0f
+        gemStormAccum = 0f
+        lastGemsBankEarned = 0
+
+        startingBonusGems = metaLevel(MetaUpgrade.ARCANE_START) * 4
+        totalGemsCollected = startingBonusGems
+        if (totalGemsCollected >= GameConstants.TIER2_GEMS) {
+            powerTier = 2
+            peakTier = 2
+        } else {
+            powerTier = 1
+        }
         homingCharges = 0
         unspentHomingEarnedAtTier3 = 0
 
@@ -602,7 +645,10 @@ class GameSimulation(
             1.0f
         }
         val dt = realDt * simScale
-        val enemyDt = if (timeRiftRemaining > 0f) dt * 0.38f else dt
+        var enemyDt = if (timeRiftRemaining > 0f) dt * 0.38f else dt
+        if (activeArenaEvent == ArenaEventType.FRENZY_SWARM) {
+            enemyDt *= 1.24f
+        }
 
         elapsedSeconds += dt.toDouble()
 
@@ -653,6 +699,7 @@ class GameSimulation(
         }
 
         updateWeapon(realDt, dt)
+        updateArenaEvents(realDt, dt)
         spawnDirector.update(elapsedSeconds.toFloat()) { kind, angle, dist, count ->
             spawnWaveEvent(kind, angle, dist, count)
         }
@@ -695,6 +742,47 @@ class GameSimulation(
         }
 
         emitHudThrottled(realDt)
+    }
+
+    private fun updateArenaEvents(realDt: Float, dt: Float) {
+        val current = activeArenaEvent
+        if (current != null) {
+            arenaEventRemaining = (arenaEventRemaining - realDt).coerceAtLeast(0f)
+            if (current == ArenaEventType.GEM_STORM) {
+                gemStormAccum += dt
+                while (gemStormAccum >= 1.05f) {
+                    gemStormAccum -= 1.05f
+                    val ang = rng.nextFloat() * (2f * PI.toFloat())
+                    val rad = 3.5f + rng.nextFloat() * 14.5f
+                    val gx = cos(ang) * rad
+                    val gz = sin(ang) * rad
+                    dropGemsRaw(gx, 8.6f, gz, 2)
+                    spawnBurst(gx, 8.6f, gz, 4, 1.0f, 0.45f, 0.14f, 4.5f)
+                }
+            }
+            if (arenaEventRemaining <= 0f) {
+                activeArenaEvent = null
+                arenaEventRemaining = 0f
+                nextArenaEventTimer = 26.0f + rng.nextFloat() * 8.0f
+            }
+        } else {
+            nextArenaEventTimer -= dt
+            if (nextArenaEventTimer <= 0f) {
+                val chosen = ArenaEventType.entries[rng.nextInt(ArenaEventType.entries.size)]
+                activeArenaEvent = chosen
+                arenaEventRemaining = 14.0f
+                gemStormAccum = 0f
+                powerUpBanner = "WYDARZENIE: ${chosen.title}"
+                powerUpBannerPulse = 1.25f
+                levelUpFlash = 0.45f
+                audio.playLevelUpChord(powerTier)
+                haptics?.levelUp()
+                if (chosen == ArenaEventType.ELDRITCH_OVERCHARGE) {
+                    repeat(4) { onGemCollected() }
+                    spawnImpactRing(playerPos.x, playerPos.y - 0.5f, playerPos.z, chosen.r, chosen.g, chosen.b, 0.9f, 0.34f)
+                }
+            }
+        }
     }
 
     private fun maybeOfferWavePerk() {
@@ -754,8 +842,11 @@ class GameSimulation(
             wishDir.x /= wishMag
             wishDir.z /= wishMag
         }
-        val speedMult = 1f + perkCount(PerkType.STRAFE_PHANTOM) * 0.22f
+        val hasteBonus = metaLevel(MetaUpgrade.HASTE_RUNES) * 0.06f
+        val surgeSpeed = if (activeArenaEvent == ArenaEventType.BLOOD_SURGE) 0.22f else 0f
+        val speedMult = 1f + perkCount(PerkType.STRAFE_PHANTOM) * 0.22f + hasteBonus + surgeSpeed
         val wishSpeed = wishMag.coerceAtMost(1f) * 11.4f * speedMult
+        val wasGrounded = grounded
 
         if (grounded) {
             // Quake ground friction
@@ -771,12 +862,15 @@ class GameSimulation(
         } else {
             // Authentic Quake AirAccelerate (allows air-strafing & strafe-jumping!)
             accelerate(wishDir.x, wishDir.z, wishSpeed.coerceAtMost(2.8f), 14.2f, dt)
-            playerVel.y -= 24.0f * dt
+            val gravMult = if (activeArenaEvent == ArenaEventType.LOW_GRAVITY_RIFT) 0.58f else 1.0f
+            playerVel.y -= 24.0f * gravMult * dt
         }
 
         // Jump buffer + coyote time
         if (jumpBufferTimer > 0f && coyoteTimer > 0f) {
-            playerVel.y = 9.4f
+            val jumpMult = (1f + metaLevel(MetaUpgrade.HASTE_RUNES) * 0.025f) *
+                (if (activeArenaEvent == ArenaEventType.LOW_GRAVITY_RIFT) 1.12f else 1.0f)
+            playerVel.y = 9.4f * jumpMult
             grounded = false
             jumpBufferTimer = 0f
             coyoteTimer = 0f
@@ -792,6 +886,9 @@ class GameSimulation(
         if (onDisk && playerPos.y <= GameConstants.PLAYER_EYE_HEIGHT && playerVel.y <= 0f &&
             playerPos.y >= GameConstants.PLAYER_EYE_HEIGHT - 1.35f
         ) {
+            if (!wasGrounded && playerVel.y <= -5.5f) {
+                spawnBurst(playerPos.x, 0.12f, playerPos.z, 5, 0.9f, 0.45f, 0.15f, 3.8f)
+            }
             playerPos.y = GameConstants.PLAYER_EYE_HEIGHT
             playerVel.y = 0f
             grounded = true
@@ -841,12 +938,14 @@ class GameSimulation(
     }
 
     private fun updateWeapon(realDt: Float, dt: Float) {
-        val quickMult = 1f + perkCount(PerkType.QUICKFIRE_SIGIL) * 0.30f
+        val surgeRate = if (activeArenaEvent == ArenaEventType.BLOOD_SURGE) 0.35f else 0f
+        val quickMult = 1f + perkCount(PerkType.QUICKFIRE_SIGIL) * 0.30f + surgeRate
         val overdriveMult = if (overdriveRemaining > 0f) 2.0f else 1.0f
+        val overchargeCd = if (activeArenaEvent == ArenaEventType.ELDRITCH_OVERCHARGE) 1.6f else 1.0f
         val rateMult = quickMult * overdriveMult
 
-        shotgunCooldown = (shotgunCooldown - realDt * rateMult).coerceAtLeast(0f)
-        homingCooldown = (homingCooldown - realDt * rateMult).coerceAtLeast(0f)
+        shotgunCooldown = (shotgunCooldown - realDt * rateMult * overchargeCd).coerceAtLeast(0f)
+        homingCooldown = (homingCooldown - realDt * rateMult * overchargeCd).coerceAtLeast(0f)
         gemMagnetLockout = (gemMagnetLockout - realDt).coerceAtLeast(0f)
 
         // Check Homing lock status for subtle crosshair feedback
@@ -862,7 +961,7 @@ class GameSimulation(
             gemMagnetLockout = lockoutBase
         }
 
-        val dmgMult = 1f + perkCount(PerkType.PIERCING_SIGIL) * 0.35f
+        val dmgMult = 1f + perkCount(PerkType.PIERCING_SIGIL) * 0.35f + metaLevel(MetaUpgrade.DAGGER_FORGE) * 0.08f
 
         when (activeWeapon) {
             WeaponMode.DAGGERS -> {
@@ -1424,6 +1523,7 @@ class GameSimulation(
                     haptics?.enemyKill(heavy = true)
                     audio.playEnemyDeath(sq.pos.x, sq.pos.y, sq.pos.z, heavy = true)
                     spawnBurst(sq.pos.x, sq.pos.y + 0.8f, sq.pos.z, 24, 1f, 0.25f, 0.1f, 12f)
+                    spawnFinisherExplosion(sq.pos.x, sq.pos.y + 0.8f, sq.pos.z, 1f, 0.28f, 0.12f, heavy = true)
                     dropGems(sq.pos.x, sq.pos.y + 0.8f, sq.pos.z, 3)
                     maybeDropPowerUp(sq.pos.x, sq.pos.y + 0.8f, sq.pos.z, chance = 0.28f)
                 }
@@ -1458,6 +1558,7 @@ class GameSimulation(
                     haptics?.enemyKill(heavy = true)
                     audio.playEnemyDeath(ab.pos.x, ab.pos.y, ab.pos.z, heavy = true)
                     spawnBurst(ab.pos.x, ab.pos.y, ab.pos.z, 32, 0.85f, 0.12f, 0.95f, 14f)
+                    spawnFinisherExplosion(ab.pos.x, ab.pos.y, ab.pos.z, 0.85f, 0.16f, 0.98f, heavy = true)
                     dropGems(ab.pos.x, ab.pos.y, ab.pos.z, 5)
                     spawnPowerUp(ab.pos.x, ab.pos.y, ab.pos.z)
                 }
@@ -1483,6 +1584,7 @@ class GameSimulation(
                     haptics?.enemyKill(heavy = false)
                     audio.playEnemyDeath(cu.pos.x, cu.pos.y, cu.pos.z, heavy = false)
                     spawnBurst(cu.pos.x, cu.pos.y, cu.pos.z, 14, 0.18f, 0.95f, 0.65f, 8.5f)
+                    spawnFinisherExplosion(cu.pos.x, cu.pos.y, cu.pos.z, 0.18f, 0.95f, 0.65f, heavy = false)
                     dropGems(cu.pos.x, cu.pos.y, cu.pos.z, 2)
                     maybeDropPowerUp(cu.pos.x, cu.pos.y, cu.pos.z, chance = 0.12f)
                 }
@@ -1531,6 +1633,7 @@ class GameSimulation(
                     haptics?.enemyKill(heavy = false)
                     audio.playEnemyDeath(sk.pos.x, sk.pos.y, sk.pos.z, heavy = false)
                     spawnBurst(sk.pos.x, sk.pos.y, sk.pos.z, 12, 1f, 0.35f, 0.1f, 8f)
+                    spawnFinisherExplosion(sk.pos.x, sk.pos.y, sk.pos.z, 1f, 0.42f, 0.12f, heavy = false)
                     dropGems(sk.pos.x, sk.pos.y, sk.pos.z, 1)
                     maybeDropPowerUp(sk.pos.x, sk.pos.y, sk.pos.z, chance = 0.04f)
                 }
@@ -1595,6 +1698,7 @@ class GameSimulation(
                             audio.playGemShatter(seg.pos.x, seg.pos.y, seg.pos.z)
                             haptics?.gemCrack()
                             spawnBurst(seg.pos.x, seg.pos.y, seg.pos.z, 14, if (c.isGigapede) 1f else 1f, if (c.isGigapede) 0.75f else 0.18f, 0.14f, 9.5f)
+                            spawnFinisherExplosion(seg.pos.x, seg.pos.y, seg.pos.z, 1.0f, if (c.isGigapede) 0.72f else 0.24f, 0.14f, heavy = c.isGigapede)
                             dropGems(seg.pos.x, seg.pos.y, seg.pos.z, if (c.isGigapede) 2 else 1)
                         } else {
                             audio.playEnemyDeath(seg.pos.x, seg.pos.y, seg.pos.z, heavy = false)
@@ -1614,11 +1718,13 @@ class GameSimulation(
                                 onHomingKillRefund(d)
                                 cameraShake = (cameraShake + 0.65f).coerceAtMost(1.0f)
                                 haptics?.enemyKill(heavy = true)
+                                spawnFinisherExplosion(seg.pos.x, seg.pos.y, seg.pos.z, 1.0f, 0.76f, 0.18f, heavy = true)
                                 spawnPowerUp(seg.pos.x, seg.pos.y, seg.pos.z)
                             } else {
                                 centipedeKills++
                                 registerKill(heavy = true, hitstopSec = 0.032f)
                                 onHomingKillRefund(d)
+                                spawnFinisherExplosion(seg.pos.x, seg.pos.y, seg.pos.z, 1.0f, 0.26f, 0.14f, heavy = true)
                                 maybeDropPowerUp(seg.pos.x, seg.pos.y, seg.pos.z, chance = 0.45f)
                             }
                         }
@@ -1690,8 +1796,11 @@ class GameSimulation(
         audio.playHitTick(hitStreak)
         if (isWeak) {
             spawnBurst(wx, wy, wz, 5, 1f, 0.15f, 0.15f, 6.2f)
+            spawnImpactRing(wx, wy, wz, 1.0f, 0.25f, 0.14f, scale = 0.65f, life = 0.22f)
+            spawnDirectionalStreaks(wx, wy, wz, 5, 1.0f, 0.45f, 0.15f, 14.5f)
         } else {
             spawnBurst(wx, wy, wz, 3, 1f, 0.72f, 0.32f, 4.5f)
+            spawnDirectionalStreaks(wx, wy, wz, 2, 1.0f, 0.76f, 0.32f, 10.5f)
         }
     }
 
@@ -2585,6 +2694,7 @@ class GameSimulation(
                 novaFlash = 1.0f
                 cameraShake = (cameraShake + 0.65f).coerceAtMost(1f)
                 spawnBurst(playerPos.x, playerPos.y - 0.5f, playerPos.z, 36, 0.85f, 0.2f, 1f, 16f)
+                spawnFinisherExplosion(playerPos.x, playerPos.y - 0.6f, playerPos.z, 0.85f, 0.22f, 1.0f, heavy = true)
                 val rSq = 18f * 18f
                 for (eb in enemyBolts) {
                     if (eb.active && eb.pos.distanceSqTo(playerPos) < rSq) eb.active = false
@@ -2632,6 +2742,11 @@ class GameSimulation(
     }
 
     private fun dropGems(x: Float, y: Float, z: Float, count: Int) {
+        val actual = if (activeArenaEvent == ArenaEventType.FRENZY_SWARM) count * 2 else count
+        dropGemsRaw(x, y, z, actual)
+    }
+
+    private fun dropGemsRaw(x: Float, y: Float, z: Float, count: Int) {
         for (i in 0 until count) {
             val g = gems[gemCursor]
             gemCursor = (gemCursor + 1) % gems.size
@@ -2663,8 +2778,9 @@ class GameSimulation(
             val distSq = dx * dx + dy * dy + dz * dz
 
             val magCount = perkCount(PerkType.BLOOD_MAGNET)
-            val magRadius = 22f * (1f + magCount * 0.55f)
-            val magPull = 28f * (1f + magCount * 0.45f)
+            val siphonBonus = metaLevel(MetaUpgrade.BLOOD_SIPHON) * 0.15f
+            val magRadius = 22f * (1f + magCount * 0.55f + siphonBonus)
+            val magPull = 28f * (1f + magCount * 0.45f + siphonBonus * 0.85f)
             if (canMagnetize && distSq < magRadius * magRadius) {
                 val dist = sqrt(distSq).coerceAtLeast(0.05f)
                 val pull = magPull * (1.25f - (dist / magRadius).coerceIn(0f, 1f))
@@ -2764,6 +2880,7 @@ class GameSimulation(
             val s = sparks[sparkCursor]
             sparkCursor = (sparkCursor + 1) % sparks.size
             s.active = true
+            s.fxKind = 0
             s.pos.set(x, y, z)
             s.vel.set(
                 (rng.nextFloat() * 2f - 1f) * speed,
@@ -2776,6 +2893,89 @@ class GameSimulation(
             s.life = s.maxLife
             s.style = TrailStyle.EMBERS
             s.dirX = 0f; s.dirY = 0f; s.dirZ = 1f
+            s.spinPhase = rng.nextFloat() * 360f
+        }
+    }
+
+    private fun spawnImpactRing(
+        x: Float, y: Float, z: Float,
+        r: Float, g: Float, b: Float,
+        scale: Float = 0.55f,
+        life: Float = 0.24f
+    ) {
+        val s = sparks[sparkCursor]
+        sparkCursor = (sparkCursor + 1) % sparks.size
+        s.active = true
+        s.fxKind = 1
+        s.pos.set(x, y, z)
+        s.vel.set(0f, 0.4f, 0f)
+        s.r = r; s.g = g; s.b = b
+        s.scale = scale
+        s.maxLife = life
+        s.life = life
+        s.style = TrailStyle.VORTEX
+        s.dirX = 0f; s.dirY = 1f; s.dirZ = 0f
+        s.spinPhase = rng.nextFloat() * 360f
+    }
+
+    private fun spawnDirectionalStreaks(
+        x: Float, y: Float, z: Float,
+        count: Int,
+        r: Float, g: Float, b: Float,
+        speed: Float
+    ) {
+        for (i in 0 until count) {
+            val s = sparks[sparkCursor]
+            sparkCursor = (sparkCursor + 1) % sparks.size
+            val dx = rng.nextFloat() * 2f - 1f
+            val dy = rng.nextFloat() * 1.4f - 0.35f
+            val dz = rng.nextFloat() * 2f - 1f
+            val len = sqrt(dx * dx + dy * dy + dz * dz).coerceAtLeast(0.01f)
+            val nx = dx / len; val ny = dy / len; val nz = dz / len
+            s.active = true
+            s.fxKind = 2
+            s.pos.set(x, y, z)
+            s.vel.set(nx * speed, ny * speed, nz * speed)
+            s.r = r; s.g = g; s.b = b
+            s.scale = 0.08f + rng.nextFloat() * 0.07f
+            s.maxLife = 0.16f + rng.nextFloat() * 0.16f
+            s.life = s.maxLife
+            s.style = TrailStyle.RIBBON
+            s.dirX = nx; s.dirY = ny; s.dirZ = nz
+            s.spinPhase = 0f
+        }
+    }
+
+    private fun spawnFinisherExplosion(
+        x: Float, y: Float, z: Float,
+        r: Float, g: Float, b: Float,
+        heavy: Boolean
+    ) {
+        spawnImpactRing(x, y, z, r, g, b, scale = if (heavy) 1.35f else 0.78f, life = if (heavy) 0.42f else 0.28f)
+        if (heavy) {
+            spawnImpactRing(x, y + 0.15f, z, 1.0f, 0.85f, 0.42f, scale = 0.90f, life = 0.30f)
+        }
+        spawnDirectionalStreaks(
+            x, y, z,
+            count = if (heavy) 14 else 7,
+            r = r, g = g, b = b,
+            speed = if (heavy) 21f else 14f
+        )
+        // Dark smoke shock puff for contrast
+        val puffs = if (heavy) 5 else 2
+        for (i in 0 until puffs) {
+            val s = sparks[sparkCursor]
+            sparkCursor = (sparkCursor + 1) % sparks.size
+            s.active = true
+            s.fxKind = 0
+            s.pos.set(x + (rng.nextFloat() - 0.5f) * 0.6f, y, z + (rng.nextFloat() - 0.5f) * 0.6f)
+            s.vel.set((rng.nextFloat() - 0.5f) * 3.5f, 1.6f + rng.nextFloat() * 2.2f, (rng.nextFloat() - 0.5f) * 3.5f)
+            s.r = r * 0.6f; s.g = g * 0.6f; s.b = b * 0.6f
+            s.scale = if (heavy) 0.42f else 0.26f
+            s.maxLife = if (heavy) 0.55f else 0.38f
+            s.life = s.maxLife
+            s.style = TrailStyle.SMOKE
+            s.dirX = 0f; s.dirY = 1f; s.dirZ = 0f
             s.spinPhase = rng.nextFloat() * 360f
         }
     }
@@ -2794,6 +2994,7 @@ class GameSimulation(
         val ny = vy / len
         val nz = vz / len
         s.active = true
+        s.fxKind = 0
         s.pos.set(x, y, z)
         s.r = r; s.g = g; s.b = b
         s.style = style
@@ -2842,17 +3043,25 @@ class GameSimulation(
                 s.active = false
                 continue
             }
-            when (s.style) {
-                TrailStyle.EMBERS -> s.vel.y -= 10f * dt
-                TrailStyle.SMOKE -> {
-                    s.vel.y += 1.4f * dt
-                    s.vel.x *= (1f - 2.2f * dt).coerceAtLeast(0f)
-                    s.vel.z *= (1f - 2.2f * dt).coerceAtLeast(0f)
-                    s.spinPhase += 110f * dt
+            when (s.fxKind) {
+                1 -> s.spinPhase += 220f * dt
+                2 -> {
+                    s.vel.x *= (1f - 3.6f * dt).coerceAtLeast(0f)
+                    s.vel.y *= (1f - 3.6f * dt).coerceAtLeast(0f)
+                    s.vel.z *= (1f - 3.6f * dt).coerceAtLeast(0f)
                 }
-                TrailStyle.VORTEX -> s.spinPhase += 420f * dt
-                TrailStyle.RIBBON -> Unit
-                TrailStyle.NONE -> Unit
+                else -> when (s.style) {
+                    TrailStyle.EMBERS -> s.vel.y -= 10f * dt
+                    TrailStyle.SMOKE -> {
+                        s.vel.y += 1.4f * dt
+                        s.vel.x *= (1f - 2.2f * dt).coerceAtLeast(0f)
+                        s.vel.z *= (1f - 2.2f * dt).coerceAtLeast(0f)
+                        s.spinPhase += 110f * dt
+                    }
+                    TrailStyle.VORTEX -> s.spinPhase += 420f * dt
+                    TrailStyle.RIBBON -> Unit
+                    TrailStyle.NONE -> Unit
+                }
             }
             s.pos.addScaled(s.vel, dt)
         }
@@ -3012,6 +3221,8 @@ class GameSimulation(
             onBestComboCandidate(bestComboThisRun)
         }
         val finalScore = currentRunScore()
+        val gemsEarnedThisRun = (totalGemsCollected - startingBonusGems).coerceAtLeast(0) + bossKills * 5
+        lastGemsBankEarned = gemsEarnedThisRun
         onRunFinished(
             RunRecord(
                 timeSeconds = elapsedSeconds,
@@ -3019,7 +3230,8 @@ class GameSimulation(
                 bestCombo = bestComboThisRun,
                 wave = spawnDirector.currentWave,
                 score = finalScore,
-                bossesDefeated = bossKills
+                bossesDefeated = bossKills,
+                gemsCollected = gemsEarnedThisRun
             )
         )
         onPhaseChanged(phase)
@@ -3169,6 +3381,25 @@ class GameSimulation(
         }
         val djAimReady = activeWeapon != WeaponMode.REAPER_SCYTHE && (-lookDir.y > 0.42f) && shotgunCooldown <= 0f
 
+        val activePerksSummary = buildList {
+            if (activePerks.isNotEmpty()) {
+                val counts = LinkedHashMap<PerkType, Int>()
+                for (p in activePerks) {
+                    counts[p] = (counts[p] ?: 0) + 1
+                }
+                for ((p, cnt) in counts) {
+                    add(ActivePerkEntry(id = p.name, title = p.title, desc = p.desc, count = cnt))
+                }
+            }
+        }
+        val dmgBonusPct = perkCount(PerkType.PIERCING_SIGIL) * 35 + metaLevel(MetaUpgrade.DAGGER_FORGE) * 8
+        val spdBonusPct = perkCount(PerkType.STRAFE_PHANTOM) * 22 + metaLevel(MetaUpgrade.HASTE_RUNES) * 6 +
+            (if (activeArenaEvent == ArenaEventType.BLOOD_SURGE) 22 else 0)
+        val rateBonusPct = perkCount(PerkType.QUICKFIRE_SIGIL) * 30 +
+            (if (activeArenaEvent == ArenaEventType.BLOOD_SURGE) 35 else 0)
+        val magBonusPct = perkCount(PerkType.BLOOD_MAGNET) * 55 + metaLevel(MetaUpgrade.BLOOD_SIPHON) * 15
+        val curEvent = activeArenaEvent
+
         latestHud = HudSnapshot(
             phase = phase,
             elapsedSeconds = elapsedSeconds,
@@ -3194,6 +3425,7 @@ class GameSimulation(
                 necroKills = necroKills,
                 bossKills = bossKills,
                 gemsCollected = totalGemsCollected,
+                gemsBankEarned = lastGemsBankEarned,
                 waveReached = spawnDirector.currentWave,
                 peakTier = peakTier,
                 perksTaken = perksTaken,
@@ -3219,6 +3451,17 @@ class GameSimulation(
             perkChoices = pendingPerkChoices.map { it.title },
             perkChoiceIds = pendingPerkChoices.map { it.name },
             perkChoiceDescs = pendingPerkChoices.map { it.desc },
+            activePerks = activePerksSummary,
+            damageBonusPct = dmgBonusPct,
+            speedBonusPct = spdBonusPct,
+            fireRateBonusPct = rateBonusPct,
+            magnetBonusPct = magBonusPct,
+            arenaEventTitle = curEvent?.title.orEmpty(),
+            arenaEventDesc = curEvent?.desc.orEmpty(),
+            arenaEventRemaining = arenaEventRemaining,
+            arenaEventR = curEvent?.r ?: 1f,
+            arenaEventG = curEvent?.g ?: 0.42f,
+            arenaEventB = curEvent?.b ?: 0.1f,
             hitMarkerPulse = hitMarkerPulse,
             weakPointPulse = weakPointPulse,
             levelUpPulse = levelUpFlash,

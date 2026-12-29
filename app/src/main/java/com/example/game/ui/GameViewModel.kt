@@ -8,6 +8,7 @@ import com.example.game.audio.ProceduralAudioEngine
 import com.example.game.data.GamePhase
 import com.example.game.data.GameSettings
 import com.example.game.data.HudSnapshot
+import com.example.game.data.MetaUpgrade
 import com.example.game.data.SettingsRepository
 import com.example.game.data.TouchLayoutPreset
 import com.example.game.data.TouchVisibilityMode
@@ -73,12 +74,13 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         },
         onRunFinished = { record ->
             viewModelScope.launch {
-                val updatedRuns = repository.saveRunRecord(record)
+                val (updatedRuns, updatedGemBank) = repository.saveRunRecord(record)
                 val updatedBest = maxOf(_settings.value.bestTimeSeconds, record.timeSeconds)
                 val updatedBestScore = maxOf(_settings.value.bestScoreRecord, record.score)
                 _settings.value = _settings.value.copy(
                     bestTimeSeconds = updatedBest,
                     bestScoreRecord = updatedBestScore,
+                    gemBank = updatedGemBank,
                     topRuns = updatedRuns
                 )
             }
@@ -117,6 +119,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         val resolvedSkin = WeaponSkin.entries.firstOrNull { it.name == s.selectedSkinName } ?: WeaponSkin.EMBER
         simulation.activeSkin = if (resolvedSkin.name in simulation.unlockedSkinNames) resolvedSkin else WeaponSkin.EMBER
         simulation.weaponStyles = s.weaponStyles
+        simulation.setMetaUpgrades(s.metaUpgrades)
         haptics.enabled = s.hapticsEnabled
         audio.sfxVolume = s.sfxVolume
         audio.ambientVolume = s.ambientVolume
@@ -283,6 +286,22 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectPerk(id: String) {
         simulation.selectPerk(id)
+    }
+
+    fun purchaseMetaUpgrade(upgrade: MetaUpgrade) {
+        viewModelScope.launch {
+            val res = repository.purchaseUpgrade(upgrade)
+            if (res != null) {
+                val (newBank, newUpgrades) = res
+                _settings.value = _settings.value.copy(
+                    gemBank = newBank,
+                    metaUpgrades = newUpgrades
+                )
+                simulation.setMetaUpgrades(newUpgrades)
+                audio.playLevelUpChord(2)
+                haptics.levelUp()
+            }
+        }
     }
 
     fun cycleWeapon() {

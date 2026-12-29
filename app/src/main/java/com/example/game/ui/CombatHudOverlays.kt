@@ -554,3 +554,78 @@ fun BossHealthHudBar(
         }
     }
 }
+
+@Composable
+fun ArenaEventHudBanner(
+    title: String,
+    desc: String,
+    remaining: Float,
+    r: Float,
+    g: Float,
+    b: Float,
+    modifier: Modifier = Modifier
+) {
+    if (title.isEmpty() || remaining <= 0.05f) return
+    val accent = Color(r.coerceIn(0f, 1f), g.coerceIn(0f, 1f), b.coerceIn(0f, 1f), 1f)
+    val smoothProgress by animateFloatAsState(
+        targetValue = (remaining / 14f).coerceIn(0f, 1f),
+        animationSpec = tween(durationMillis = 120),
+        label = "arena_event_progress"
+    )
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = modifier
+            .widthIn(min = 200.dp, max = 290.dp)
+            .background(AbyssBlack.copy(alpha = 0.78f), RoundedCornerShape(2.dp))
+            .border(1.dp, accent.copy(alpha = 0.85f), RoundedCornerShape(2.dp))
+            .padding(horizontal = 9.dp, vertical = 4.dp)
+            .testTag("hud_arena_event_banner")
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "${stringResource(R.string.hud_event_prefix)}: $title",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontFamily = MonoFontFamily,
+                    fontSize = 9.5.sp,
+                    letterSpacing = 1.1.sp,
+                    fontWeight = FontWeight.Bold
+                ),
+                color = accent
+            )
+            Text(
+                text = String.format(Locale.US, "%.1fs", remaining),
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontFamily = MonoFontFamily,
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.Bold
+                ),
+                color = BoneIvory
+            )
+        }
+        Text(
+            text = desc,
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.5.sp),
+            color = AshBone,
+            modifier = Modifier.align(Alignment.Start)
+        )
+        Spacer(Modifier.height(3.dp))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(3.dp)
+                .background(ObsidianSurface, RoundedCornerShape(1.dp))
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(smoothProgress)
+                    .height(3.dp)
+                    .background(accent, RoundedCornerShape(1.dp))
+            )
+        }
+    }
+}
+

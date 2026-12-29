@@ -22,6 +22,7 @@ internal interface TacticalCombatHost {
 
     fun spawnTelegraph(x: Float, z: Float, r: Float, g: Float, b: Float)
     fun spawnBurst(x: Float, y: Float, z: Float, count: Int, r: Float, g: Float, b: Float, speed: Float)
+    fun spawnFinisher(x: Float, y: Float, z: Float, r: Float, g: Float, b: Float, heavy: Boolean)
     fun spawnEnemyBolt(x: Float, y: Float, z: Float, tx: Float, ty: Float, tz: Float, speed: Float)
     fun dropGems(x: Float, y: Float, z: Float, count: Int)
     fun maybeDropPowerUp(x: Float, y: Float, z: Float, chance: Float)
@@ -221,6 +222,9 @@ internal class TacticalEnemySystem(private val host: TacticalCombatHost) {
             } else {
                 k.fuseTimer -= dt
                 k.pos.y = 1.15f + sin(k.bobPhase) * 0.3f
+                if (host.rng.nextFloat() < 0.35f) {
+                    host.spawnBurst(k.pos.x, k.pos.y + 0.25f, k.pos.z, 1, 1.0f, 0.38f, 0.08f, 3.4f)
+                }
                 if (k.fuseTimer <= 0f) {
                     detonateKamikaze(k, killedByPlayer = false)
                 }
@@ -233,6 +237,7 @@ internal class TacticalEnemySystem(private val host: TacticalCombatHost) {
         host.addCameraShake(0.45f)
         host.playEnemyDeathAudio(k.pos.x, k.pos.y, k.pos.z, heavy = true)
         host.spawnBurst(k.pos.x, k.pos.y, k.pos.z, 26, 1.0f, 0.36f, 0.08f, 13.5f)
+        host.spawnFinisher(k.pos.x, k.pos.y, k.pos.z, 1.0f, 0.36f, 0.08f, heavy = true)
         val rSq = k.blastRadius * k.blastRadius
 
         // Damages nearby skulls so sniping a Kamikaze creates satisfying chain blasts!
@@ -310,6 +315,9 @@ internal class TacticalEnemySystem(private val host: TacticalCombatHost) {
             if (lp.pouncing) {
                 lp.vel.y -= 21f * dt
                 lp.pos.addScaled(lp.vel, dt)
+                if (host.rng.nextFloat() < 0.55f) {
+                    host.spawnBurst(lp.pos.x, lp.pos.y, lp.pos.z, 1, 0.72f, 0.22f, 1.0f, 2.2f)
+                }
                 if (lp.pos.y <= 0.95f) {
                     lp.pos.y = 0.95f
                     lp.vel.set(0f, 0f, 0f)
@@ -414,6 +422,7 @@ internal class TacticalEnemySystem(private val host: TacticalCombatHost) {
                 host.addCameraShake(0.68f)
                 host.triggerEnrageAudio()
                 host.spawnBurst(b.pos.x, b.pos.y, b.pos.z, 34, b.archetype.r, b.archetype.g, b.archetype.b, 15f)
+                host.spawnFinisher(b.pos.x, b.pos.y, b.pos.z, b.archetype.r, b.archetype.g, b.archetype.b, heavy = true)
                 b.attackTimer = 0.8f
                 b.specialTimer = 2.4f
             }
@@ -436,6 +445,14 @@ internal class TacticalEnemySystem(private val host: TacticalCombatHost) {
             b.pos.z = sin(b.orbitAngle) * orbitR
             b.pos.y = 3.2f + sin(b.age * 1.6f * p2Mult) * 0.65f
             b.yaw = atan2(p.x - b.pos.x, p.z - b.pos.z)
+            if (host.rng.nextFloat() < (if (b.phase >= 2) 0.45f else 0.20f)) {
+                host.spawnBurst(
+                    b.pos.x + (host.rng.nextFloat() - 0.5f) * 2.2f,
+                    b.pos.y + (host.rng.nextFloat() - 0.5f) * 1.6f,
+                    b.pos.z + (host.rng.nextFloat() - 0.5f) * 2.2f,
+                    1, b.archetype.r, b.archetype.g, b.archetype.b, 2.5f
+                )
+            }
 
             // Primary volley attack
             b.attackTimer -= dt
@@ -621,6 +638,7 @@ internal class TacticalEnemySystem(private val host: TacticalCombatHost) {
                     host.registerKillFeedback(heavy = false, hitstopSec = 0.012f, d = d)
                     host.playEnemyDeathAudio(lp.pos.x, lp.pos.y, lp.pos.z, heavy = false)
                     host.spawnBurst(lp.pos.x, lp.pos.y, lp.pos.z, 16, 0.72f, 0.22f, 1.0f, 9f)
+                    host.spawnFinisher(lp.pos.x, lp.pos.y, lp.pos.z, 0.72f, 0.22f, 1.0f, heavy = false)
                     host.dropGems(lp.pos.x, lp.pos.y, lp.pos.z, 2)
                 }
                 if (consumeOrPierce(d)) return true
@@ -641,6 +659,7 @@ internal class TacticalEnemySystem(private val host: TacticalCombatHost) {
                     host.registerKillFeedback(heavy = true, hitstopSec = 0.024f, d = d)
                     host.playEnemyDeathAudio(nc.pos.x, nc.pos.y, nc.pos.z, heavy = true)
                     host.spawnBurst(nc.pos.x, nc.pos.y, nc.pos.z, 22, 0.35f, 0.98f, 0.75f, 10.5f)
+                    host.spawnFinisher(nc.pos.x, nc.pos.y, nc.pos.z, 0.35f, 0.98f, 0.75f, heavy = true)
                     host.dropGems(nc.pos.x, nc.pos.y, nc.pos.z, 3)
                     host.maybeDropPowerUp(nc.pos.x, nc.pos.y, nc.pos.z, 0.24f)
                 }
@@ -674,6 +693,7 @@ internal class TacticalEnemySystem(private val host: TacticalCombatHost) {
         host.addCameraShake(0.45f)
         host.playEnemyDeathAudio(kn.pos.x, kn.pos.y, kn.pos.z, heavy = true)
         host.spawnBurst(kn.pos.x, kn.pos.y, kn.pos.z, 24, 0.32f, 0.85f, 1.0f, 11.5f)
+        host.spawnFinisher(kn.pos.x, kn.pos.y, kn.pos.z, 0.32f, 0.85f, 1.0f, heavy = true)
         host.dropGems(kn.pos.x, kn.pos.y, kn.pos.z, 4)
         host.maybeDropPowerUp(kn.pos.x, kn.pos.y, kn.pos.z, 0.22f)
     }
@@ -686,6 +706,7 @@ internal class TacticalEnemySystem(private val host: TacticalCombatHost) {
         host.addCameraShake(0.85f)
         host.playEnemyDeathAudio(b.pos.x, b.pos.y, b.pos.z, heavy = true)
         host.spawnBurst(b.pos.x, b.pos.y, b.pos.z, 44, b.archetype.r, b.archetype.g, b.archetype.b, 16f)
+        host.spawnFinisher(b.pos.x, b.pos.y, b.pos.z, b.archetype.r, b.archetype.g, b.archetype.b, heavy = true)
         // Boss Defeat Reward: Gem Fountain + Homing Charges + Rank Score Bonus + Perk Draft!
         host.dropGems(b.pos.x, b.pos.y + 0.5f, b.pos.z, 14)
         host.grantHomingCharges(18)
@@ -713,6 +734,7 @@ internal class TacticalEnemySystem(private val host: TacticalCombatHost) {
                 lp.active = false
                 host.onTacticalEnemyKilled(EnemyKind.SHADOW_LEAPER)
                 host.registerKillFeedback(false, 0f, null)
+                host.spawnFinisher(lp.pos.x, lp.pos.y, lp.pos.z, 0.72f, 0.22f, 1.0f, heavy = false)
                 host.dropGems(lp.pos.x, lp.pos.y, lp.pos.z, 2)
             }
         }
@@ -723,6 +745,7 @@ internal class TacticalEnemySystem(private val host: TacticalCombatHost) {
                     nc.active = false
                     host.onTacticalEnemyKilled(EnemyKind.NECRO_PRIEST)
                     host.registerKillFeedback(true, 0f, null)
+                    host.spawnFinisher(nc.pos.x, nc.pos.y, nc.pos.z, 0.35f, 0.98f, 0.75f, heavy = true)
                     host.dropGems(nc.pos.x, nc.pos.y, nc.pos.z, 3)
                 }
             }

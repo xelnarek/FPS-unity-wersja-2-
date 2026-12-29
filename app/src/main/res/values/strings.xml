@@ -132,4 +132,24 @@
     <string name="death_enemy_necro">KAPŁAN</string>
     <string name="death_enemy_boss">BOSSOWIE</string>
     <string name="title_best_rank">NAJLEPSZA RANGA</string>
+    <string name="shop_open">SKLEP KRWI</string>
+    <string name="shop_title">KUŹNIA KRWI · ULEPSZENIA</string>
+    <string name="shop_bank">BANK KLEJNOTÓW</string>
+    <string name="shop_buy">ULEPSZ</string>
+    <string name="shop_max">MAKS.</string>
+    <string name="shop_level">POZ.</string>
+    <string name="shop_need_gems">BRAK KLEJN.</string>
+    <string name="pause_tab_settings">USTAWIENIA</string>
+    <string name="pause_tab_perks">DARY I STATY</string>
+    <string name="pause_no_perks">Nie wybrano jeszcze Darów Otchłani w tej rundzie (Fala 2, 4, 6... lub po Bossie).</string>
+    <string name="pause_stats_header">STATYSTYKI BIEGU</string>
+    <string name="pause_bonuses_header">AKTYWNE PREMIE (DARY + SKLEP)</string>
+    <string name="pause_perks_header">ZEBRANE DARY</string>
+    <string name="pause_dmg">OBRAŻENIA</string>
+    <string name="pause_speed">SZYBKOŚĆ</string>
+    <string name="pause_firerate">SZYBKOSTRZ.</string>
+    <string name="pause_magnet">MAGNES</string>
+    <string name="hud_event_prefix">WYDARZENIE</string>
+    <string name="hud_time">CZAS</string>
+    <string name="death_gems_banked">DO BANKU</string>
 </resources>

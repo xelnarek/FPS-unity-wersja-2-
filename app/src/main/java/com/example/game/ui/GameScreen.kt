@@ -17,6 +17,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -42,6 +43,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Diamond
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -51,6 +53,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
@@ -168,12 +171,14 @@ private fun GameHudAndOverlays(
     val hud by viewModel.hud.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     var showSkinGallery by remember { mutableStateOf(false) }
+    var showGemShop by remember { mutableStateOf(false) }
 
     androidx.compose.runtime.LaunchedEffect(hud.phase) {
         if (hud.phase != GamePhase.PAUSED) showSkinGallery = false
+        if (hud.phase == GamePhase.PLAYING || hud.phase == GamePhase.PAUSED) showGemShop = false
     }
 
-    BackHandler(enabled = (hud.phase == GamePhase.PLAYING || hud.phase == GamePhase.PAUSED) && !showSkinGallery) {
+    BackHandler(enabled = (hud.phase == GamePhase.PLAYING || hud.phase == GamePhase.PAUSED) && !showSkinGallery && !showGemShop) {
         if (hud.phase == GamePhase.PLAYING) {
             onReleasePointerCapture()
             viewModel.pauseGame()
@@ -455,6 +460,18 @@ private fun GameHudAndOverlays(
                     )
                 }
 
+                if (hud.arenaEventRemaining > 0.05f && hud.arenaEventTitle.isNotEmpty() && hud.perkChoices.isEmpty()) {
+                    Spacer(Modifier.height(4.dp))
+                    ArenaEventHudBanner(
+                        title = hud.arenaEventTitle,
+                        desc = hud.arenaEventDesc,
+                        remaining = hud.arenaEventRemaining,
+                        r = hud.arenaEventR,
+                        g = hud.arenaEventG,
+                        b = hud.arenaEventB
+                    )
+                }
+
                 if (settings.bestTimeSeconds > 0.0) {
                     Text(
                         text = "${stringResource(R.string.hud_best)} ${formatTime(settings.bestTimeSeconds)}",
@@ -637,7 +654,7 @@ private fun GameHudAndOverlays(
 
         // Title Overlay floating over live rotating 3D obsidian arena
         AnimatedVisibility(
-            visible = hud.phase == GamePhase.TITLE,
+            visible = hud.phase == GamePhase.TITLE && !showGemShop,
             enter = fadeIn(tween(240)) + scaleIn(initialScale = 0.94f, animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy)),
             exit = fadeOut(tween(180)) + scaleOut(targetScale = 1.03f)
         ) {
@@ -721,30 +738,61 @@ private fun GameHudAndOverlays(
                     } else {
                         Spacer(Modifier.height(10.dp))
                     }
-                    Button(
-                        onClick = {
-                            viewModel.startPlay()
-                            onRequestPointerCapture()
-                        },
-                        shape = RoundedCornerShape(2.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = InfernalEmber),
-                        modifier = Modifier
-                            .height(52.dp)
-                            .width(184.dp)
-                            .border(1.dp, InfernalGold.copy(alpha = 0.65f), RoundedCornerShape(2.dp))
-                            .testTag("title_play_button")
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                        verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically)
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.PlayArrow,
-                            contentDescription = stringResource(R.string.action_play),
-                            tint = AbyssBlack
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = stringResource(R.string.action_play),
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = AbyssBlack
-                        )
+                        Button(
+                            onClick = {
+                                viewModel.startPlay()
+                                onRequestPointerCapture()
+                            },
+                            shape = RoundedCornerShape(2.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = InfernalEmber),
+                            modifier = Modifier
+                                .height(52.dp)
+                                .widthIn(min = 168.dp)
+                                .border(1.dp, InfernalGold.copy(alpha = 0.65f), RoundedCornerShape(2.dp))
+                                .testTag("title_play_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.PlayArrow,
+                                contentDescription = stringResource(R.string.action_play),
+                                tint = AbyssBlack
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.action_play),
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = AbyssBlack
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = { showGemShop = true },
+                            shape = RoundedCornerShape(2.dp),
+                            border = BorderStroke(1.dp, BloodGem.copy(alpha = 0.85f)),
+                            modifier = Modifier
+                                .height(52.dp)
+                                .widthIn(min = 168.dp)
+                                .background(ObsidianSurface.copy(alpha = 0.78f), RoundedCornerShape(2.dp))
+                                .testTag("title_shop_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Diamond,
+                                contentDescription = stringResource(R.string.shop_open),
+                                tint = BloodGem,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "${stringResource(R.string.shop_open)} · ${settings.gemBank}",
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontFamily = MonoFontFamily,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = InfernalGold
+                            )
+                        }
                     }
                 }
             }
@@ -758,6 +806,8 @@ private fun GameHudAndOverlays(
         ) {
             PauseSettingsOverlay(
                 settings = settings,
+                hud = hud,
+                gemBank = settings.gemBank,
                 onResume = {
                     showSkinGallery = false
                     viewModel.resumeGame()
@@ -807,7 +857,7 @@ private fun GameHudAndOverlays(
 
         // Instant Death Overlay
         AnimatedVisibility(
-            visible = hud.phase == GamePhase.DEAD,
+            visible = hud.phase == GamePhase.DEAD && !showGemShop,
             enter = fadeIn(tween(220)) + scaleIn(initialScale = 0.94f, animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy)),
             exit = fadeOut(tween(160))
         ) {
@@ -961,6 +1011,35 @@ private fun GameHudAndOverlays(
                         HudMiniStat(stringResource(R.string.hud_perks), "${db.perksTaken}", HomingViolet, "death_perks")
                     }
 
+                    if (db.gemsBankEarned > 0) {
+                        Spacer(Modifier.height(6.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier
+                                .background(BloodGem.copy(alpha = 0.14f), RoundedCornerShape(3.dp))
+                                .border(1.dp, BloodGem.copy(alpha = 0.78f), RoundedCornerShape(3.dp))
+                                .padding(horizontal = 10.dp, vertical = 3.dp)
+                                .testTag("death_gems_banked")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Diamond,
+                                contentDescription = stringResource(R.string.death_gems_banked),
+                                tint = BloodGem,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = "+${db.gemsBankEarned} ${stringResource(R.string.death_gems_banked)}  ·  ${settings.gemBank}",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = MonoFontFamily,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = InfernalGold
+                            )
+                        }
+                    }
+
                     // Per-enemy kill breakdown (compact flow chips)
                     val s1 = stringResource(R.string.death_enemy_skull1)
                     val s2 = stringResource(R.string.death_enemy_skull2)
@@ -1029,32 +1108,77 @@ private fun GameHudAndOverlays(
                     }
 
                     Spacer(Modifier.height(14.dp))
-                    Button(
-                        onClick = {
-                            viewModel.restartGame()
-                            onRequestPointerCapture()
-                        },
-                        shape = RoundedCornerShape(2.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = InfernalEmber),
-                        modifier = Modifier
-                            .height(50.dp)
-                            .width(204.dp)
-                            .testTag("death_restart_button")
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                        verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically)
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.Refresh,
-                            contentDescription = stringResource(R.string.action_restart),
-                            tint = AbyssBlack
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = stringResource(R.string.hud_restart_hint),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = AbyssBlack
-                        )
+                        Button(
+                            onClick = {
+                                viewModel.restartGame()
+                                onRequestPointerCapture()
+                            },
+                            shape = RoundedCornerShape(2.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = InfernalEmber),
+                            modifier = Modifier
+                                .height(50.dp)
+                                .widthIn(min = 180.dp)
+                                .testTag("death_restart_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Refresh,
+                                contentDescription = stringResource(R.string.action_restart),
+                                tint = AbyssBlack
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(R.string.hud_restart_hint),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = AbyssBlack
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = { showGemShop = true },
+                            shape = RoundedCornerShape(2.dp),
+                            border = BorderStroke(1.dp, BloodGem.copy(alpha = 0.85f)),
+                            modifier = Modifier
+                                .height(50.dp)
+                                .widthIn(min = 180.dp)
+                                .background(ObsidianSurface.copy(alpha = 0.82f), RoundedCornerShape(2.dp))
+                                .testTag("death_shop_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Diamond,
+                                contentDescription = stringResource(R.string.shop_open),
+                                tint = BloodGem,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "${stringResource(R.string.shop_open)} · ${settings.gemBank}",
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontFamily = MonoFontFamily,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = InfernalGold
+                            )
+                        }
                     }
                 }
             }
+        }
+
+        // Permanent Blood Gem Shop Overlay (accessible from Title & Death screens)
+        AnimatedVisibility(
+            visible = showGemShop && (hud.phase == GamePhase.TITLE || hud.phase == GamePhase.DEAD),
+            enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.96f, animationSpec = tween(180)),
+            exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.97f, animationSpec = tween(140))
+        ) {
+            GemShopOverlay(
+                gemBank = settings.gemBank,
+                metaUpgrades = settings.metaUpgrades,
+                onPurchaseUpgrade = viewModel::purchaseMetaUpgrade,
+                onClose = { showGemShop = false }
+            )
         }
     }
 }

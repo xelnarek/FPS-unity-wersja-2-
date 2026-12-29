@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -39,33 +41,45 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.game.data.GameSettings
+import com.example.game.data.HudSnapshot
 import com.example.game.data.TouchLayoutPreset
 import com.example.game.data.TouchVisibilityMode
 import com.example.game.engine.WeaponSkin
 import com.example.ui.theme.AbyssBlack
 import com.example.ui.theme.AshBone
+import com.example.ui.theme.BloodGem
 import com.example.ui.theme.BoneIvory
+import com.example.ui.theme.HomingViolet
 import com.example.ui.theme.InfernalEmber
 import com.example.ui.theme.InfernalGold
+import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.ObsidianBorder
 import com.example.ui.theme.ObsidianElevated
 import com.example.ui.theme.ObsidianSurface
+import java.util.Locale
 import kotlin.math.roundToInt
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PauseSettingsOverlay(
     settings: GameSettings,
+    hud: HudSnapshot,
+    gemBank: Int,
     onResume: () -> Unit,
     onRestart: () -> Unit,
     onSensitivityChange: (Float) -> Unit,
@@ -86,6 +100,8 @@ fun PauseSettingsOverlay(
     modifier: Modifier = Modifier
 ) {
     val muteText = stringResource(R.string.state_mute)
+    var selectedTab by remember { mutableIntStateOf(0) }
+    val totalPerkStacks = hud.activePerks.sumOf { it.count }
 
     Box(
         contentAlignment = Alignment.Center,
@@ -208,6 +224,32 @@ fun PauseSettingsOverlay(
                     }
                 }
 
+                // 2-Tab Switcher: USTAWIENIA / DARY I STATY
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    ChoiceChipBox(
+                        label = stringResource(R.string.pause_tab_settings),
+                        selected = selectedTab == 0,
+                        onClick = { selectedTab = 0 },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("pause_tab_settings")
+                    )
+                    ChoiceChipBox(
+                        label = "${stringResource(R.string.pause_tab_perks)} ($totalPerkStacks)",
+                        selected = selectedTab == 1,
+                        onClick = { selectedTab = 1 },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("pause_tab_perks")
+                    )
+                }
+
+                if (selectedTab == 1) {
+                    PausePerksAndStatsTab(hud = hud, gemBank = gemBank)
+                } else {
                 // Responsive Camera/Audio + Touch layout sections
                 val cameraAudioContent: @Composable (Modifier) -> Unit = { mod ->
                     Column(
@@ -498,8 +540,251 @@ fun PauseSettingsOverlay(
                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, letterSpacing = 0.4.sp),
                     color = AshBone.copy(alpha = 0.85f)
                 )
+                }
             }
         }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PausePerksAndStatsTab(
+    hud: HudSnapshot,
+    gemBank: Int
+) {
+    Column(
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("pause_perks_stats_tab")
+    ) {
+        // Live Run Metrics Card
+        Column(
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(ObsidianElevated.copy(alpha = 0.9f), RoundedCornerShape(3.dp))
+                .border(1.dp, ObsidianBorder, RoundedCornerShape(3.dp))
+                .padding(horizontal = 12.dp, vertical = 8.dp)
+                .testTag("pause_stats_card")
+        ) {
+            Text(
+                text = stringResource(R.string.pause_stats_header),
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontFamily = MonoFontFamily,
+                    letterSpacing = 1.2.sp,
+                    fontWeight = FontWeight.Bold
+                ),
+                color = InfernalGold
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                PauseStatItem(stringResource(R.string.hud_time), String.format(Locale.US, "%.2fs", hud.elapsedSeconds), BoneIvory)
+                PauseStatItem(stringResource(R.string.hud_wave), "${hud.waveNumber}", BoneIvory)
+                PauseStatItem(stringResource(R.string.hud_kills), "${hud.totalKills}", InfernalEmber)
+                PauseStatItem(stringResource(R.string.hud_rank), "${hud.runRank.code} (${hud.runScore})", rankColor(hud.runRank))
+                PauseStatItem(stringResource(R.string.hud_tier), "${hud.powerTier}", InfernalGold)
+                PauseStatItem(stringResource(R.string.hud_gems), "${hud.totalGems}", BloodGem)
+                PauseStatItem(stringResource(R.string.shop_bank), "$gemBank", BloodGem)
+                PauseStatItem(stringResource(R.string.hud_ward), "${hud.wardCharges}", MaterialTheme.colorScheme.secondary)
+                PauseStatItem(stringResource(R.string.death_max_combo), "x${hud.bestCombo}", HomingViolet)
+            }
+        }
+
+        // Combined Run + Permanent Shop Bonuses
+        Column(
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(ObsidianElevated.copy(alpha = 0.9f), RoundedCornerShape(3.dp))
+                .border(1.dp, ObsidianBorder, RoundedCornerShape(3.dp))
+                .padding(horizontal = 12.dp, vertical = 8.dp)
+                .testTag("pause_bonuses_card")
+        ) {
+            Text(
+                text = stringResource(R.string.pause_bonuses_header),
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontFamily = MonoFontFamily,
+                    letterSpacing = 1.1.sp,
+                    fontWeight = FontWeight.Bold
+                ),
+                color = InfernalEmber
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                PauseBonusChip(stringResource(R.string.pause_dmg), "+${hud.damageBonusPct}%", BloodGem)
+                PauseBonusChip(stringResource(R.string.pause_speed), "+${hud.speedBonusPct}%", InfernalGold)
+                PauseBonusChip(stringResource(R.string.pause_firerate), "+${hud.fireRateBonusPct}%", InfernalEmber)
+                PauseBonusChip(stringResource(R.string.pause_magnet), "+${hud.magnetBonusPct}%", HomingViolet)
+            }
+        }
+
+        // Active Arena Event if running
+        if (hud.arenaEventRemaining > 0.05f && hud.arenaEventTitle.isNotEmpty()) {
+            val eventAccent = Color(
+                hud.arenaEventR.coerceIn(0f, 1f),
+                hud.arenaEventG.coerceIn(0f, 1f),
+                hud.arenaEventB.coerceIn(0f, 1f),
+                1f
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(eventAccent.copy(alpha = 0.12f), RoundedCornerShape(3.dp))
+                    .border(1.dp, eventAccent.copy(alpha = 0.8f), RoundedCornerShape(3.dp))
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                    .testTag("pause_active_event_card"),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "${stringResource(R.string.hud_event_prefix)}: ${hud.arenaEventTitle}",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = MonoFontFamily,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = eventAccent
+                    )
+                    Text(
+                        text = hud.arenaEventDesc,
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                        color = BoneIvory
+                    )
+                }
+                Text(
+                    text = String.format(Locale.US, "%.1fs", hud.arenaEventRemaining),
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontFamily = MonoFontFamily,
+                        fontWeight = FontWeight.Bold
+                    ),
+                    color = eventAccent
+                )
+            }
+        }
+
+        // Active Stacked Perks List
+        Column(
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                text = stringResource(R.string.pause_perks_header),
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontFamily = MonoFontFamily,
+                    letterSpacing = 1.1.sp,
+                    fontWeight = FontWeight.Bold
+                ),
+                color = BoneIvory
+            )
+            if (hud.activePerks.isEmpty()) {
+                Text(
+                    text = stringResource(R.string.pause_no_perks),
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                    color = AshBone,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(AbyssBlack.copy(alpha = 0.5f), RoundedCornerShape(3.dp))
+                        .border(1.dp, ObsidianBorder.copy(alpha = 0.6f), RoundedCornerShape(3.dp))
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                        .testTag("pause_no_perks_text")
+                )
+            } else {
+                hud.activePerks.forEach { entry ->
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(ObsidianElevated.copy(alpha = 0.9f), RoundedCornerShape(3.dp))
+                            .border(1.dp, InfernalGold.copy(alpha = 0.45f), RoundedCornerShape(3.dp))
+                            .padding(horizontal = 10.dp, vertical = 7.dp)
+                            .testTag("pause_perk_card_${entry.id.lowercase()}")
+                    ) {
+                        Text(
+                            text = "x${entry.count}",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontFamily = MonoFontFamily,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = AbyssBlack,
+                            modifier = Modifier
+                                .background(InfernalGold, RoundedCornerShape(2.dp))
+                                .padding(horizontal = 7.dp, vertical = 3.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = entry.title,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = MonoFontFamily,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = InfernalGold
+                            )
+                            Text(
+                                text = entry.desc,
+                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                                color = BoneIvory.copy(alpha = 0.9f)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PauseStatItem(label: String, value: String, color: Color) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = "$label:",
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
+            color = AshBone
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontFamily = MonoFontFamily,
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.Bold
+            ),
+            color = color
+        )
+    }
+}
+
+@Composable
+private fun PauseBonusChip(label: String, value: String, accent: Color) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .background(accent.copy(alpha = 0.14f), RoundedCornerShape(2.dp))
+            .border(1.dp, accent.copy(alpha = 0.65f), RoundedCornerShape(2.dp))
+            .padding(horizontal = 8.dp, vertical = 4.dp)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+            color = BoneIvory
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontFamily = MonoFontFamily,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold
+            ),
+            color = accent
+        )
     }
 }
 

@@ -76,6 +76,7 @@ class RetroGlRenderer(
     private var lastTimeNs = 0L
     private val shakeRng = Random(77)
     private val slotRgb = FloatArray(3)
+    private val eventRgb = FloatArray(3)
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         release()
@@ -228,6 +229,9 @@ class RetroGlRenderer(
         } else if (simulation.getOverdriveRemaining() > 0.01f) {
             GLES30.glUniform3f(uFlashColor, 1.0f, 0.72f, 0.12f)
             GLES30.glUniform1f(uFlashAmount, 0.06f)
+        } else if (simulation.getArenaEventColor(eventRgb)) {
+            GLES30.glUniform3f(uFlashColor, eventRgb[0], eventRgb[1], eventRgb[2])
+            GLES30.glUniform1f(uFlashAmount, 0.045f)
         } else {
             GLES30.glUniform3f(uFlashColor, 0f, 0f, 0f)
             GLES30.glUniform1f(uFlashAmount, 0f)
@@ -412,9 +416,14 @@ class RetroGlRenderer(
         }
         val tSec = simulation.elapsedSeconds.toFloat()
         val edgePulse = 0.85f + 0.15f * sin(tSec * 3.4f)
-        val edgeR = if (anyBossEnraged) 1.25f * edgePulse else 0.94f * edgePulse
-        val edgeG = if (anyBossEnraged) 0.14f else 0.18f * edgePulse
-        val edgeB = if (anyBossEnraged) 0.10f else 0.07f
+        var edgeR = if (anyBossEnraged) 1.25f * edgePulse else 0.94f * edgePulse
+        var edgeG = if (anyBossEnraged) 0.14f else 0.18f * edgePulse
+        var edgeB = if (anyBossEnraged) 0.10f else 0.07f
+        if (!anyBossEnraged && simulation.getArenaEventColor(eventRgb)) {
+            edgeR = edgeR * 0.35f + eventRgb[0] * 0.95f * edgePulse
+            edgeG = edgeG * 0.35f + eventRgb[1] * 0.95f * edgePulse
+            edgeB = edgeB * 0.35f + eventRgb[2] * 0.95f * edgePulse
+        }
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, a.whiteTextureId)
         drawMesh(a.arenaEdgeRuneMesh, 0.25f, 0.08f, 0.06f, edgeR, edgeG, edgeB)
 
@@ -1020,7 +1029,7 @@ class RetroGlRenderer(
     private fun drawSparks(a: ProceduralAssets) {
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, a.whiteTextureId)
         for (s in simulation.sparks) {
-            if (!s.active) continue
+            if (!s.active || s.fxKind != 0) continue
             val ratio = (s.life / s.maxLife).coerceIn(0f, 1f)
             // Subtle white-hot core when freshly spawned, cooling into the slot's retro hue
             val hot = ((ratio - 0.65f) / 0.35f).coerceIn(0f, 1f) * 0.42f
@@ -1078,6 +1087,54 @@ class RetroGlRenderer(
                 }
             }
         }
+
+        // Additive shockwave rings (fxKind == 1) and high-velocity finisher streaks (fxKind == 2)
+        GLES30.glEnable(GLES30.GL_BLEND)
+        GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE)
+        GLES30.glDepthMask(false)
+        GLES30.glDisable(GLES30.GL_CULL_FACE)
+        for (s in simulation.sparks) {
+            if (!s.active || s.fxKind == 0) continue
+            val ratio = (s.life / s.maxLife).coerceIn(0f, 1f)
+            val hot = ((ratio - 0.6f) / 0.4f).coerceIn(0f, 1f) * 0.52f
+            val er = (s.r + (1f - s.r) * hot)
+            val eg = (s.g + (1f - s.g) * hot)
+            val eb = (s.b + (1f - s.b) * hot)
+            if (s.fxKind == 1) {
+                val ringScale = (s.scale / 0.296f) * (0.45f + (1f - ratio) * 2.4f)
+                Matrix.setIdentityM(modelMatrix, 0)
+                Matrix.translateM(modelMatrix, 0, s.pos.x, s.pos.y, s.pos.z)
+                Matrix.rotateM(modelMatrix, 0, 90f, 1f, 0f, 0f)
+                Matrix.scaleM(modelMatrix, 0, ringScale, ringScale, 1f)
+                drawMesh(a.haloRingMesh, 0f, 0f, 0f, er * ratio * 1.9f, eg * ratio * 1.9f, eb * ratio * 1.9f)
+
+                Matrix.setIdentityM(modelMatrix, 0)
+                Matrix.translateM(modelMatrix, 0, s.pos.x, s.pos.y, s.pos.z)
+                Matrix.rotateM(modelMatrix, 0, s.spinPhase, 0f, 1f, 0f)
+                Matrix.rotateM(modelMatrix, 0, 36f, 1f, 0f, 0f)
+                Matrix.scaleM(modelMatrix, 0, ringScale * 0.85f, ringScale * 0.85f, 1f)
+                drawMesh(a.haloRingMesh, 0f, 0f, 0f, er * ratio * 1.45f, eg * ratio * 1.45f, eb * ratio * 1.45f)
+            } else if (s.fxKind == 2) {
+                val yawDeg = Math.toDegrees(kotlin.math.atan2(-s.dirX, -s.dirZ).toDouble()).toFloat()
+                val pitchDeg = Math.toDegrees(
+                    kotlin.math.atan2(
+                        s.dirY.toDouble(),
+                        kotlin.math.hypot(s.dirX.toDouble(), s.dirZ.toDouble())
+                    )
+                ).toFloat()
+                val thick = s.scale * (0.36f + ratio * 0.56f)
+                val length = s.scale * (5.2f + ratio * 4.5f)
+                Matrix.setIdentityM(modelMatrix, 0)
+                Matrix.translateM(modelMatrix, 0, s.pos.x, s.pos.y, s.pos.z)
+                Matrix.rotateM(modelMatrix, 0, yawDeg, 0f, 1f, 0f)
+                Matrix.rotateM(modelMatrix, 0, pitchDeg, 1f, 0f, 0f)
+                Matrix.scaleM(modelMatrix, 0, thick, thick, length)
+                drawMesh(a.sparkMesh, 0f, 0f, 0f, er * ratio * 2.0f, eg * ratio * 2.0f, eb * ratio * 2.0f)
+            }
+        }
+        GLES30.glEnable(GLES30.GL_CULL_FACE)
+        GLES30.glDepthMask(true)
+        GLES30.glDisable(GLES30.GL_BLEND)
     }
 
     private fun drawAbyssEmbers(a: ProceduralAssets) {
