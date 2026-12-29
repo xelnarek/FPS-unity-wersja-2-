@@ -75,6 +75,23 @@
     <string name="action_back">Back</string>
     <string name="btn_swap">SWAP</string>
     <string name="action_quick_swap">Quick swap weapon</string>
+    <string name="settings_sfx">SFX</string>
+    <string name="settings_ambient">AMBIENT</string>
+    <string name="settings_crt">CRT FILTER</string>
+    <string name="hud_top_runs">TOP 5</string>
+    <string name="hud_next_medal">NEXT</string>
+    <string name="hud_enraged">ENRAGE</string>
+    <string name="gallery_tab_skins">SKINS</string>
+    <string name="gallery_tab_palette">PALETTE &amp; TRAILS</string>
+    <string name="studio_presets">RETRO PALETTES</string>
+    <string name="studio_rgb">CUSTOM RGB</string>
+    <string name="studio_trail_style">PARTICLE TRAIL</string>
+    <string name="studio_trail_intensity">TRAIL DENSITY</string>
+    <string name="studio_apply_daggers">COPY T1-T4</string>
+    <string name="studio_apply_all">COPY ALL</string>
+    <string name="studio_reset_slot">RESET</string>
+    <string name="studio_custom">CUSTOM</string>
+    <string name="studio_inherited">SKIN DEFAULT</string>
     <string name="state_on">ON</string>
     <string name="state_off">OFF</string>
 </resources>

@@ -38,7 +38,8 @@ class ProceduralAudioEngine {
         SPIDER_HOP,
         ARMOR_CRUNCH,
         GEM_SHATTER,
-        CENTIPEDE_SPLIT
+        CENTIPEDE_SPLIT,
+        ENRAGE_STING
     }
 
     private class Voice {
@@ -61,7 +62,8 @@ class ProceduralAudioEngine {
 
     @Volatile private var running = false
     @Volatile private var paused = false
-    @Volatile var masterVolume = 0.8f
+    @Volatile var sfxVolume = 0.85f
+    @Volatile var ambientVolume = 0.65f
     @Volatile var isMuted = false
 
     // Spatialized continuous threat loops
@@ -72,10 +74,20 @@ class ProceduralAudioEngine {
     @Volatile private var centipedeLoopGain = 0f
     @Volatile private var centipedeLoopPan = 0f
 
+    // Dynamic ambient drone & threat/void-edge heartbeat
+    @Volatile private var ambientIntensity = 0.25f
+    @Volatile private var heartbeatIntensity = 0f
+
     private var skullPhase = 0f
     private var squidPhase = 0f
     private var centipedePhase = 0f
     private var centipedeMod = 0f
+    private var dronePhaseA = 0f
+    private var dronePhaseB = 0f
+    private var droneLfoPhase = 0f
+    private var heartbeatPhase = 0f
+    private var heartbeatSubPhase = 0f
+    private var droneLpState = 0f
 
     // Listener snapshot updated once per simulation frame (zero allocations)
     @Volatile private var listenerX = 0f
@@ -131,6 +143,11 @@ class ProceduralAudioEngine {
         squidLoopPan = squidPan.coerceIn(-1f, 1f)
         centipedeLoopGain = centipedeGain.coerceIn(0f, 1f)
         centipedeLoopPan = centipedePan.coerceIn(-1f, 1f)
+    }
+
+    fun updateAmbient(intensity: Float, heartbeat: Float) {
+        ambientIntensity = intensity.coerceIn(0f, 1f)
+        heartbeatIntensity = heartbeat.coerceIn(0f, 1f)
     }
 
     fun computePanAndAtten(wx: Float, wy: Float, wz: Float, outPanAtten: FloatArray) {
@@ -268,6 +285,16 @@ class ProceduralAudioEngine {
         )
     }
 
+    fun playEnrageSting() {
+        spawnVoice(
+            kind = VoiceKind.ENRAGE_STING,
+            duration = 0.92f,
+            freq = 92f,
+            gain = 0.72f,
+            pan = 0f
+        )
+    }
+
     fun playLevelUpChord(tier: Int) {
         val root = when (tier) {
             2 -> 220f
@@ -360,16 +387,22 @@ class ProceduralAudioEngine {
         val dt = 1f / SAMPLE_RATE
 
         while (running) {
-            val vol = if (isMuted || paused) 0f else masterVolume
+            val sfxGain = if (isMuted || paused) 0f else sfxVolume
+            val ambGain = if (isMuted || paused) 0f else ambientVolume
             val localSkullG = skullLoopGain * 0.14f
             val localSquidG = squidLoopGain * 0.18f
             val localCentG = centipedeLoopGain * 0.20f
+            val ambLevel = ambientIntensity
+            val hbLevel = heartbeatIntensity
+            val hbRateHz = 1.05f + hbLevel * 1.45f // ~63 BPM up to ~150 BPM under danger
 
             for (i in 0 until CHUNK_FRAMES) {
-                var left = 0f
-                var right = 0f
+                var sfxL = 0f
+                var sfxR = 0f
+                var ambL = 0f
+                var ambR = 0f
 
-                if (vol > 0.001f) {
+                if (sfxGain > 0.001f) {
                     // Spatial continuous threat loops
                     if (localSkullG > 0.005f) {
                         skullPhase += TWO_PI * 76f * dt
@@ -377,8 +410,8 @@ class ProceduralAudioEngine {
                         val s = (sin(skullPhase) * 0.65f + if (skullPhase < PI.toFloat()) 0.35f else -0.35f) * localSkullG
                         val lPan = cos((skullLoopPan + 1f) * 0.785398f)
                         val rPan = sin((skullLoopPan + 1f) * 0.785398f)
-                        left += s * lPan
-                        right += s * rPan
+                        sfxL += s * lPan
+                        sfxR += s * rPan
                     }
                     if (localSquidG > 0.005f) {
                         squidPhase += TWO_PI * 46f * dt
@@ -387,8 +420,8 @@ class ProceduralAudioEngine {
                         val s = sin(squidPhase + sin(squidPhase * 2f) * 0.8f) * localSquidG * wobble
                         val lPan = cos((squidLoopPan + 1f) * 0.785398f)
                         val rPan = sin((squidLoopPan + 1f) * 0.785398f)
-                        left += s * lPan
-                        right += s * rPan
+                        sfxL += s * lPan
+                        sfxR += s * rPan
                     }
                     if (localCentG > 0.005f) {
                         centipedeMod += TWO_PI * 9.5f * dt
@@ -399,8 +432,8 @@ class ProceduralAudioEngine {
                             (0.6f + 0.4f * sin(centipedeMod)) * localCentG
                         val lPan = cos((centipedeLoopPan + 1f) * 0.785398f)
                         val rPan = sin((centipedeLoopPan + 1f) * 0.785398f)
-                        left += s * lPan
-                        right += s * rPan
+                        sfxL += s * lPan
+                        sfxR += s * rPan
                     }
 
                     // Active one-shot voices
@@ -409,18 +442,60 @@ class ProceduralAudioEngine {
                         if (!v.active) continue
                         val sample = renderVoiceSample(v, dt)
                         val p = (v.pan + 1f) * 0.785398f
-                        left += sample * cos(p)
-                        right += sample * sin(p)
+                        sfxL += sample * cos(p)
+                        sfxR += sample * sin(p)
                         v.age += dt
                         if (v.age >= v.duration) {
                             v.active = false
                         }
                     }
-
-                    // Soft saturation clipper for gritty retro warmth
-                    left = softClip(left * vol)
-                    right = softClip(right * vol)
                 }
+
+                if (ambGain > 0.001f) {
+                    // Dark evolving sub/fifth ambient drone scaled by wave & boss intensity
+                    droneLfoPhase += TWO_PI * (0.09f + ambLevel * 0.16f) * dt
+                    if (droneLfoPhase > TWO_PI) droneLfoPhase -= TWO_PI
+                    val lfo = sin(droneLfoPhase)
+                    val rootHz = 41.2f + ambLevel * 5.2f + lfo * 1.4f
+                    val fifthHz = rootHz * (1.498f + lfo * 0.015f)
+                    dronePhaseA += TWO_PI * rootHz * dt
+                    if (dronePhaseA > TWO_PI) dronePhaseA -= TWO_PI
+                    dronePhaseB += TWO_PI * fifthHz * dt
+                    if (dronePhaseB > TWO_PI) dronePhaseB -= TWO_PI
+                    val sawA = (dronePhaseA / PI.toFloat()) - 1f
+                    val droneRaw = sin(dronePhaseA) * 0.55f + sawA * 0.18f + sin(dronePhaseB) * (0.20f + ambLevel * 0.16f)
+                    droneLpState += (droneRaw - droneLpState) * (0.028f + ambLevel * 0.045f)
+                    val droneScale = 0.08f + ambLevel * 0.14f
+                    ambL += droneLpState * droneScale * (0.94f + lfo * 0.06f)
+                    ambR += droneLpState * droneScale * (0.94f - lfo * 0.06f)
+
+                    // Double-thump "lub-dub" threat & void-edge heartbeat
+                    if (hbLevel > 0.03f) {
+                        heartbeatPhase += hbRateHz * dt
+                        if (heartbeatPhase >= 1f) heartbeatPhase -= 1f
+                        val lubEnv = if (heartbeatPhase < 0.14f) {
+                            sin((heartbeatPhase / 0.14f) * PI.toFloat()) * exp(-heartbeatPhase * 9f)
+                        } else 0f
+                        val dubEnv = if (heartbeatPhase in 0.21f..0.34f) {
+                            val u = heartbeatPhase - 0.21f
+                            sin((u / 0.13f) * PI.toFloat()) * exp(-u * 10f) * 0.72f
+                        } else 0f
+                        val env = lubEnv + dubEnv
+                        heartbeatSubPhase += TWO_PI * (46f + env * 28f) * dt
+                        if (heartbeatSubPhase > TWO_PI) heartbeatSubPhase -= TWO_PI
+                        val beat = sin(heartbeatSubPhase) * env * hbLevel * 0.36f
+                        ambL += beat
+                        ambR += beat
+                    }
+                }
+
+                // Soft saturation clipper for gritty retro warmth
+                val left = if (sfxGain > 0.001f || ambGain > 0.001f) {
+                    softClip(sfxL * sfxGain + ambL * ambGain)
+                } else 0f
+                val right = if (sfxGain > 0.001f || ambGain > 0.001f) {
+                    softClip(sfxR * sfxGain + ambR * ambGain)
+                } else 0f
 
                 val base = i * 2
                 pcm[base] = (left * 32000f).toInt().coerceIn(-32767, 32767).toShort()
@@ -539,6 +614,17 @@ class ProceduralAudioEngine {
                 val noise = rng.nextFloat() * 2f - 1f
                 v.lpState += (noise - v.lpState) * 0.36f
                 (sin(v.phase) * 0.68f + sin(v.phase2) * 0.28f + v.lpState * 0.85f) * exp(-t * 2.8f) * v.gain
+            }
+            VoiceKind.ENRAGE_STING -> {
+                // Infernal brassy dissonant horn sting when a boss enters <35% HP enrage
+                val freq = v.baseFreq * (1f + sin(t * 9f) * 0.04f - t * 0.22f)
+                v.phase += TWO_PI * freq * dt
+                v.phase2 += TWO_PI * (freq * 1.414f) * dt
+                v.phase3 += TWO_PI * (freq * 2.01f) * dt
+                val grit = (rng.nextFloat() * 2f - 1f) * 0.24f * (1f - t)
+                val horn = sin(v.phase) * 0.52f + sin(v.phase2) * 0.34f + sin(v.phase3) * 0.28f
+                val envEnrage = (sin(t * PI.toFloat()).coerceAtLeast(0f)) * (1f - t * 0.25f)
+                (horn + grit) * envEnrage * v.gain
             }
             VoiceKind.NONE -> 0f
         }

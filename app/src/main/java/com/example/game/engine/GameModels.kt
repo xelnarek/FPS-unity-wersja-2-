@@ -127,6 +127,8 @@ class DaggerEntity {
     var life = 0f
     var yaw = 0f
     var pitch = 0f
+    var styleSlot = WeaponStyleSlot.DAGGER_T1
+    var trailAccum = 0f
 }
 
 class EnemyBoltEntity {
@@ -149,6 +151,7 @@ class AbominationEntity : EnemyBase() {
     var spinAngle = 0f
     var eyePulse = 0f
     var volleyTimer = 3.8f
+    var enraged = false
 }
 
 class TendrilEntity {
@@ -180,6 +183,11 @@ class SparkEntity {
     var scale = 0.14f
     var life = 0f
     var maxLife = 0.4f
+    var style = TrailStyle.EMBERS
+    var dirX = 0f
+    var dirY = 0f
+    var dirZ = 1f
+    var spinPhase = 0f
 }
 
 class GemEntity {
@@ -275,6 +283,7 @@ class CentipedeEntity : EnemyBase() {
     var initialTotalHp = 36f
     var isGigapede = false
     var isFragment = false
+    var enraged = false
     var knockX = 0f
     var knockZ = 0f
     var dirX = 0f

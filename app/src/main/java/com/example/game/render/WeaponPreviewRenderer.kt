@@ -3,12 +3,14 @@ package com.example.game.render
 import android.opengl.GLES30
 import android.opengl.GLSurfaceView
 import android.opengl.Matrix
+import com.example.game.engine.TrailStyle
 import com.example.game.engine.WeaponMode
 import com.example.game.engine.WeaponSkin
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
 import kotlin.math.cos
 import kotlin.math.sin
+import kotlin.random.Random
 
 /**
  * Dedicated lightweight OpenGL ES 3.0 renderer for the Weapon Skin Challenge Gallery.
@@ -19,6 +21,28 @@ class WeaponPreviewRenderer : GLSurfaceView.Renderer {
     @Volatile var skin: WeaponSkin = WeaponSkin.EMBER
     @Volatile var weaponMode: WeaponMode = WeaponMode.DAGGERS
     @Volatile var isUnlocked: Boolean = true
+    @Volatile var useCustomColor: Boolean = false
+    @Volatile var customR: Float = 1.0f
+    @Volatile var customG: Float = 0.42f
+    @Volatile var customB: Float = 0.10f
+    @Volatile var previewTier: Int = 1
+    @Volatile var trailStyle: TrailStyle = TrailStyle.EMBERS
+    @Volatile var trailIntensity: Float = 0.65f
+
+    private class PreviewParticle {
+        var active = false
+        var x = 0f; var y = 0f; var z = 0f
+        var vx = 0f; var vy = 0f; var vz = 0f
+        var age = 0f
+        var maxLife = 0.8f
+        var spin = 0f
+        var style = TrailStyle.EMBERS
+    }
+
+    private val previewParticles = Array(40) { PreviewParticle() }
+    private var particleCursor = 0
+    private var emitAccum = 0f
+    private val rng = Random(303)
 
     @Volatile private var userYawOffset = 0f
     @Volatile private var userPitchOffset = 0f
@@ -96,6 +120,9 @@ class WeaponPreviewRenderer : GLSurfaceView.Renderer {
         val currentSkin = skin
         val currentWeapon = weaponMode
         val unlocked = isUnlocked
+        val activeR = if (useCustomColor) customR.coerceIn(0.05f, 1f) else currentSkin.r
+        val activeG = if (useCustomColor) customG.coerceIn(0.05f, 1f) else currentSkin.g
+        val activeB = if (useCustomColor) customB.coerceIn(0.05f, 1f) else currentSkin.b
         val pulse = 0.78f + 0.22f * sin(spinTime * 3.4f)
         val lockDim = if (unlocked) 0.0f else 0.58f
 
@@ -110,7 +137,7 @@ class WeaponPreviewRenderer : GLSurfaceView.Renderer {
         )
         Matrix.multiplyMM(vpMatrix, 0, projMatrix, 0, viewMatrix, 0)
 
-        GLES30.glUniform3f(uSkinTint, currentSkin.r, currentSkin.g, currentSkin.b)
+        GLES30.glUniform3f(uSkinTint, activeR, activeG, activeB)
         GLES30.glUniform1f(uLockDim, lockDim)
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         GLES30.glUniform1i(uTex, 0)
@@ -124,7 +151,7 @@ class WeaponPreviewRenderer : GLSurfaceView.Renderer {
         drawMesh(
             a.pillarBodyMesh,
             0.55f, 0.50f, 0.56f,
-            currentSkin.r * 0.14f, currentSkin.g * 0.14f, currentSkin.b * 0.14f
+            activeR * 0.14f, activeG * 0.14f, activeB * 0.14f
         )
 
         // 2. Pedestal rune ring cap
@@ -137,19 +164,20 @@ class WeaponPreviewRenderer : GLSurfaceView.Renderer {
         drawMesh(
             a.haloRingMesh,
             0.15f, 0.12f, 0.15f,
-            currentSkin.r * 0.95f * pulse, currentSkin.g * 0.95f * pulse, currentSkin.b * 0.95f * pulse
+            activeR * 0.95f * pulse, activeG * 0.95f * pulse, activeB * 0.95f * pulse
         )
 
-        // 3. Outer spinning energy halo behind the weapon
+        // 3. Outer spinning energy halo behind the weapon (scales with dagger tier!)
+        val tierScale = 2.65f + (previewTier - 1).coerceIn(0, 3) * 0.30f
         Matrix.setIdentityM(modelMatrix, 0)
         Matrix.translateM(modelMatrix, 0, 0f, 0.08f, -0.25f)
-        Matrix.rotateM(modelMatrix, 0, spinTime * 48f, 0f, 0f, 1f)
+        Matrix.rotateM(modelMatrix, 0, spinTime * (40f + previewTier * 18f), 0f, 0f, 1f)
         Matrix.rotateM(modelMatrix, 0, sin(spinTime * 1.4f) * 16f, 1f, 0f, 0f)
-        Matrix.scaleM(modelMatrix, 0, 3.05f, 3.05f, 1.0f)
+        Matrix.scaleM(modelMatrix, 0, tierScale, tierScale, 1.0f)
         drawMesh(
             a.haloRingMesh,
             0.15f, 0.1f, 0.15f,
-            currentSkin.r * 0.72f * pulse, currentSkin.g * 0.72f * pulse, currentSkin.b * 0.72f * pulse
+            activeR * 0.72f * pulse, activeG * 0.72f * pulse, activeB * 0.72f * pulse
         )
 
         // 4. Floating Weapon Model (auto-rotating + interactive drag)
@@ -166,7 +194,7 @@ class WeaponPreviewRenderer : GLSurfaceView.Renderer {
                     tx = 0f, ty = 0.08f + bobY, tz = 0f,
                     yaw = yaw, pitch = pitch, roll = 0f,
                     sx = 1.65f, sy = 1.65f, sz = 1.65f,
-                    skin = currentSkin, pulse = pulse,
+                    r = activeR, g = activeG, b = activeB, pulse = pulse,
                     extraYaw = 90f, extraPitch = -24f
                 )
                 drawTransformedWeapon(
@@ -174,7 +202,7 @@ class WeaponPreviewRenderer : GLSurfaceView.Renderer {
                     tx = -0.58f, ty = -0.10f - bobY * 0.6f, tz = -0.18f,
                     yaw = yaw, pitch = pitch, roll = 18f,
                     sx = 1.05f, sy = 1.05f, sz = 1.05f,
-                    skin = currentSkin, pulse = pulse * 0.9f,
+                    r = activeR, g = activeG, b = activeB, pulse = pulse * 0.9f,
                     extraYaw = 90f, extraPitch = -16f
                 )
                 drawTransformedWeapon(
@@ -182,7 +210,7 @@ class WeaponPreviewRenderer : GLSurfaceView.Renderer {
                     tx = 0.58f, ty = -0.10f + bobY * 0.6f, tz = 0.18f,
                     yaw = yaw, pitch = pitch, roll = -18f,
                     sx = 1.05f, sy = 1.05f, sz = 1.05f,
-                    skin = currentSkin, pulse = pulse * 0.9f,
+                    r = activeR, g = activeG, b = activeB, pulse = pulse * 0.9f,
                     extraYaw = 90f, extraPitch = -16f
                 )
             }
@@ -193,7 +221,7 @@ class WeaponPreviewRenderer : GLSurfaceView.Renderer {
                     tx = 0f, ty = 0.08f + bobY, tz = 0f,
                     yaw = yaw, pitch = pitch, roll = 0f,
                     sx = 1.32f, sy = 1.32f, sz = 1.48f,
-                    skin = currentSkin, pulse = pulse,
+                    r = activeR, g = activeG, b = activeB, pulse = pulse,
                     extraYaw = 90f, extraPitch = -18f
                 )
             }
@@ -204,9 +232,120 @@ class WeaponPreviewRenderer : GLSurfaceView.Renderer {
                     tx = 0f, ty = 0.08f + bobY, tz = 0f,
                     yaw = yaw, pitch = pitch, roll = 12f,
                     sx = 1.28f, sy = 1.28f, sz = 1.28f,
-                    skin = currentSkin, pulse = pulse,
+                    r = activeR, g = activeG, b = activeB, pulse = pulse,
                     extraYaw = 0f, extraPitch = 14f
                 )
+            }
+        }
+
+        // 5. Animated live particle trail preview streaming from weapon core
+        updateAndDrawPreviewTrails(a, dt, bobY, activeR, activeG, activeB)
+    }
+
+    private fun updateAndDrawPreviewTrails(
+        a: ProceduralAssets,
+        dt: Float,
+        bobY: Float,
+        r: Float, g: Float, b: Float
+    ) {
+        val style = trailStyle
+        val intensity = trailIntensity.coerceIn(0.3f, 1f)
+        if (style != TrailStyle.NONE) {
+            val interval = when (style) {
+                TrailStyle.EMBERS -> 0.055f / intensity
+                TrailStyle.RIBBON -> 0.065f / intensity
+                TrailStyle.VORTEX -> 0.22f / intensity
+                TrailStyle.SMOKE -> 0.11f / intensity
+                TrailStyle.NONE -> 10f
+            }
+            emitAccum += dt
+            while (emitAccum >= interval) {
+                emitAccum -= interval
+                val p = previewParticles[particleCursor]
+                particleCursor = (particleCursor + 1) % previewParticles.size
+                p.active = true
+                p.age = 0f
+                p.style = style
+                p.spin = rng.nextFloat() * 360f
+                val ang = spinTime * 2.4f
+                p.x = cos(ang) * 0.24f
+                p.y = 0.06f + bobY + sin(ang * 1.5f) * 0.12f
+                p.z = sin(ang) * 0.20f
+                when (style) {
+                    TrailStyle.EMBERS -> {
+                        p.vx = (rng.nextFloat() - 0.5f) * 1.15f - 0.95f
+                        p.vy = (rng.nextFloat() - 0.3f) * 0.9f
+                        p.vz = (rng.nextFloat() - 0.5f) * 0.8f
+                        p.maxLife = 0.65f
+                    }
+                    TrailStyle.RIBBON -> {
+                        p.vx = -1.65f
+                        p.vy = sin(spinTime * 3.5f) * 0.18f
+                        p.vz = 0f
+                        p.maxLife = 0.55f
+                    }
+                    TrailStyle.VORTEX -> {
+                        p.x = 0f; p.y = 0.08f + bobY; p.z = 0f
+                        p.vx = -0.85f; p.vy = 0f; p.vz = 0f
+                        p.maxLife = 0.85f
+                    }
+                    TrailStyle.SMOKE -> {
+                        p.vx = -0.65f + (rng.nextFloat() - 0.5f) * 0.35f
+                        p.vy = 0.65f + rng.nextFloat() * 0.45f
+                        p.vz = (rng.nextFloat() - 0.5f) * 0.4f
+                        p.maxLife = 1.05f
+                    }
+                    TrailStyle.NONE -> p.active = false
+                }
+            }
+        }
+
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, a.whiteTextureId)
+        val scBoost = 0.72f + intensity * 0.55f
+        for (p in previewParticles) {
+            if (!p.active) continue
+            p.age += dt
+            if (p.age >= p.maxLife) {
+                p.active = false
+                continue
+            }
+            val ratio = (1f - (p.age / p.maxLife)).coerceIn(0f, 1f)
+            if (p.style == TrailStyle.EMBERS) p.vy -= 1.2f * dt
+            if (p.style == TrailStyle.VORTEX) p.spin += 320f * dt
+            if (p.style == TrailStyle.SMOKE) p.spin += 80f * dt
+            p.x += p.vx * dt
+            p.y += p.vy * dt
+            p.z += p.vz * dt
+
+            Matrix.setIdentityM(modelMatrix, 0)
+            Matrix.translateM(modelMatrix, 0, p.x, p.y, p.z)
+            when (p.style) {
+                TrailStyle.EMBERS -> {
+                    val s = 0.075f * scBoost * (0.4f + ratio * 0.8f)
+                    Matrix.scaleM(modelMatrix, 0, s, s, s)
+                    drawMesh(a.sparkMesh, 0f, 0f, 0f, r * ratio * 1.7f, g * ratio * 1.7f, b * ratio * 1.7f)
+                }
+                TrailStyle.RIBBON -> {
+                    val thick = 0.065f * scBoost * (0.35f + ratio * 0.65f)
+                    val len = 0.36f * scBoost
+                    Matrix.scaleM(modelMatrix, 0, len, thick, thick)
+                    drawMesh(a.sparkMesh, 0f, 0f, 0f, r * ratio * 1.8f, g * ratio * 1.8f, b * ratio * 1.8f)
+                }
+                TrailStyle.VORTEX -> {
+                    val s = (0.8f + (1f - ratio) * 2.1f) * scBoost
+                    Matrix.rotateM(modelMatrix, 0, 75f, 0f, 1f, 0f)
+                    Matrix.rotateM(modelMatrix, 0, p.spin, 0f, 0f, 1f)
+                    Matrix.scaleM(modelMatrix, 0, s, s, 1f)
+                    drawMesh(a.haloRingMesh, 0f, 0f, 0f, r * ratio * 1.55f, g * ratio * 1.55f, b * ratio * 1.55f)
+                }
+                TrailStyle.SMOKE -> {
+                    val s = (0.11f + (1f - ratio) * 0.19f) * scBoost
+                    Matrix.rotateM(modelMatrix, 0, p.spin, 0.3f, 1f, 0.2f)
+                    Matrix.scaleM(modelMatrix, 0, s, s, s)
+                    val dim = 0.28f + ratio * 0.55f
+                    drawMesh(a.sparkMesh, 0.16f, 0.14f, 0.18f, r * ratio * dim, g * ratio * dim, b * ratio * dim)
+                }
+                TrailStyle.NONE -> Unit
             }
         }
     }
@@ -216,7 +355,7 @@ class WeaponPreviewRenderer : GLSurfaceView.Renderer {
         tx: Float, ty: Float, tz: Float,
         yaw: Float, pitch: Float, roll: Float,
         sx: Float, sy: Float, sz: Float,
-        skin: WeaponSkin,
+        r: Float, g: Float, b: Float,
         pulse: Float,
         extraYaw: Float,
         extraPitch: Float
@@ -230,7 +369,7 @@ class WeaponPreviewRenderer : GLSurfaceView.Renderer {
         drawMesh(
             mesh,
             0.78f, 0.72f, 0.76f,
-            skin.r * 1.15f * pulse, skin.g * 1.15f * pulse, skin.b * 1.15f * pulse
+            r * 1.15f * pulse, g * 1.15f * pulse, b * 1.15f * pulse
         )
     }
 

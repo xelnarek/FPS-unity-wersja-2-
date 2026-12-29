@@ -6,6 +6,8 @@ import com.example.game.data.DeathBreakdown
 import com.example.game.data.DeathReason
 import com.example.game.data.GamePhase
 import com.example.game.data.HudSnapshot
+import com.example.game.data.MedalTier
+import com.example.game.data.RunRecord
 import com.example.game.math.Vec3
 import kotlin.math.PI
 import kotlin.math.atan2
@@ -27,7 +29,8 @@ class GameSimulation(
     private val onBestTimeCandidate: (Double) -> Unit,
     private val onPhaseChanged: (GamePhase) -> Unit,
     private val onSkinUnlocked: (WeaponSkin) -> Unit = {},
-    private val onBestComboCandidate: (Int) -> Unit = {}
+    private val onBestComboCandidate: (Int) -> Unit = {},
+    private val onRunFinished: (RunRecord) -> Unit = {}
 ) {
     // Public read-only pools consumed by RetroGlRenderer on the GL thread
     val daggers = Array(GameConstants.MAX_DAGGERS) { DaggerEntity() }
@@ -79,6 +82,7 @@ class GameSimulation(
     var elapsedSeconds: Double = 0.0
         private set
     @Volatile var bestTimeSeconds: Double = 0.0
+    @Volatile var crtFilterEnabled: Boolean = false
     var isNewBest = false
         private set
     var deathReason = DeathReason.NONE
@@ -197,6 +201,8 @@ class GameSimulation(
     @Volatile var autoFireTouch = false
     @Volatile var activeSkin: WeaponSkin = WeaponSkin.EMBER
     @Volatile var unlockedSkinNames: Set<String> = setOf("EMBER")
+    @Volatile var weaponStyles: Map<WeaponStyleSlot, WeaponSlotStyle> = defaultWeaponStyles()
+    private val slotRgbScratch = FloatArray(3)
 
     // Combo, alerts & threat tracking
     private var comboCount = 0
@@ -410,6 +416,8 @@ class GameSimulation(
                 cameraShake = 0f
                 deathFlash = 0f
                 updateAbyssEmbers(realDt)
+                audio.updateThreatLoops(0f, 0f, 0f, 0f, 0f, 0f)
+                audio.updateAmbient(0.18f, 0f)
                 if (frameInput.fireJustPressed || frameInput.jumpRequested) {
                     startNewRun()
                 }
@@ -418,6 +426,7 @@ class GameSimulation(
             }
             GamePhase.PAUSED -> {
                 audio.updateThreatLoops(0f, 0f, 0f, 0f, 0f, 0f)
+                audio.updateAmbient(0f, 0f)
                 return
             }
             GamePhase.DEAD -> {
@@ -426,6 +435,7 @@ class GameSimulation(
                 updateSparks(realDt * 0.45f)
                 updateAbyssEmbers(realDt * 0.6f)
                 audio.updateThreatLoops(0f, 0f, 0f, 0f, 0f, 0f)
+                audio.updateAmbient(0f, 0f)
                 if (frameInput.restartRequested) {
                     startNewRun()
                 }
@@ -439,6 +449,7 @@ class GameSimulation(
         if (pendingPerkChoices.isNotEmpty()) {
             updateAbyssEmbers(realDt * 0.35f)
             audio.updateThreatLoops(0f, 0f, 0f, 0f, 0f, 0f)
+            audio.updateAmbient(0.22f, 0f)
             emitHudThrottled(realDt)
             return
         }
@@ -980,6 +991,8 @@ class GameSimulation(
         d.vel.set(dx * inv * speed, dy * inv * speed, dz * inv * speed)
         d.yaw = atan2(-d.vel.x, -d.vel.z)
         d.pitch = atan2(d.vel.y, hypot(d.vel.x, d.vel.z))
+        d.styleSlot = WeaponStyleSlot.forProjectile(weaponKind, isHoming, powerTier)
+        d.trailAccum = 0f
     }
 
     private fun findHomingTarget(out: Vec3): Boolean {
@@ -1109,11 +1122,42 @@ class GameSimulation(
             d.prevPos.set(d.pos)
             d.pos.addScaled(d.vel, dt)
 
+            // Styled zero-GC particle trail emission for primary firearm tiers & secondary weapons
+            val styleCfg = weaponStyles[d.styleSlot]
+            if (styleCfg != null && styleCfg.trailStyle != TrailStyle.NONE) {
+                val interval = when (styleCfg.trailStyle) {
+                    TrailStyle.EMBERS -> 0.055f / styleCfg.trailIntensity.coerceIn(0.3f, 1f)
+                    TrailStyle.RIBBON -> 0.036f / styleCfg.trailIntensity.coerceIn(0.3f, 1f)
+                    TrailStyle.VORTEX -> 0.072f / styleCfg.trailIntensity.coerceIn(0.3f, 1f)
+                    TrailStyle.SMOKE -> 0.064f / styleCfg.trailIntensity.coerceIn(0.3f, 1f)
+                    TrailStyle.NONE -> 10f
+                }
+                d.trailAccum += dt
+                if (d.trailAccum >= interval) {
+                    d.trailAccum = 0f
+                    resolveWeaponSlotRgb(d.styleSlot, styleCfg, activeSkin, slotRgbScratch)
+                    spawnTrailParticle(
+                        x = d.prevPos.x,
+                        y = d.prevPos.y,
+                        z = d.prevPos.z,
+                        vx = d.vel.x,
+                        vy = d.vel.y,
+                        vz = d.vel.z,
+                        r = slotRgbScratch[0],
+                        g = slotRgbScratch[1],
+                        b = slotRgbScratch[2],
+                        style = styleCfg.trailStyle,
+                        intensity = styleCfg.trailIntensity
+                    )
+                }
+            }
+
             // Floor impact spark
             if (d.pos.y < 0.02f &&
                 d.pos.x * d.pos.x + d.pos.z * d.pos.z <= GameConstants.ARENA_RADIUS * GameConstants.ARENA_RADIUS
             ) {
-                spawnBurst(d.pos.x, 0.08f, d.pos.z, 2, 1f, 0.45f, 0.1f, 3.5f)
+                resolveWeaponSlotRgb(d.styleSlot, weaponStyles[d.styleSlot], activeSkin, slotRgbScratch)
+                spawnBurst(d.pos.x, 0.08f, d.pos.z, 2, slotRgbScratch[0], slotRgbScratch[1], slotRgbScratch[2], 3.5f)
                 d.active = false
                 continue
             }
@@ -1126,7 +1170,8 @@ class GameSimulation(
                     val pdz = d.pos.z - p.z
                     val pr = p.radius + 0.15f
                     if (pdx * pdx + pdz * pdz <= pr * pr) {
-                        spawnBurst(d.pos.x, d.pos.y, d.pos.z, 3, activeSkin.r, activeSkin.g, activeSkin.b, 5.2f)
+                        resolveWeaponSlotRgb(d.styleSlot, weaponStyles[d.styleSlot], activeSkin, slotRgbScratch)
+                        spawnBurst(d.pos.x, d.pos.y, d.pos.z, 3, slotRgbScratch[0], slotRgbScratch[1], slotRgbScratch[2], 5.2f)
                         d.active = false
                         hitPillar = true
                         break
@@ -1576,6 +1621,7 @@ class GameSimulation(
         c.active = true
         c.isGigapede = isGigapede
         c.isFragment = false
+        c.enraged = false
         c.segmentCount = count
         c.initialTotalHp = count * segHp
         c.pos.set(x, 1.3f, z)
@@ -1647,6 +1693,7 @@ class GameSimulation(
         tail.active = true
         tail.isGigapede = parent.isGigapede
         tail.isFragment = true
+        tail.enraged = parent.enraged
         tail.segmentCount = backCount
         tail.livingSegments = backCount
         tail.telegraphTimer = 0f
@@ -1770,6 +1817,7 @@ class GameSimulation(
         ab.eyePulse = 0f
         ab.hp = 34f + spawnDirector.currentWave * 6f
         ab.maxHp = ab.hp
+        ab.enraged = false
         ab.radius = 1.75f
         ab.telegraphTimer = 0.85f
         ab.hitFlash = 0f
@@ -1923,8 +1971,27 @@ class GameSimulation(
         for (c in centipedes) {
             if (!c.active) continue
             c.age += dt
-            val speedScale = if (c.isFragment) 1.24f else 1.0f
-            c.slitherPhase += dt * (if (c.isGigapede) 3.7f else 4.2f) * speedScale
+
+            // Gigapede enrage phase below 35% HP
+            if (c.isGigapede && !c.enraged && c.livingSegments > 0 && c.initialTotalHp > 0f) {
+                var remHp = 0f
+                for (seg in c.segments) {
+                    if (seg.active) remHp += seg.hp.coerceAtLeast(0f)
+                }
+                if (remHp / c.initialTotalHp < 0.35f) {
+                    c.enraged = true
+                    powerUpBanner = "GIGAPEDE ENRAGE!"
+                    powerUpBannerPulse = 1.15f
+                    cameraShake = maxOf(cameraShake, 0.58f)
+                    audio.playEnrageSting()
+                    haptics?.centipedeSplit()
+                    spawnBurst(c.pos.x, c.pos.y, c.pos.z, 26, 1.0f, 0.25f, 0.12f, 13f)
+                }
+            }
+
+            val enrageMult = if (c.enraged) 1.32f else 1.0f
+            val speedScale = (if (c.isFragment) 1.24f else 1.0f) * enrageMult
+            c.slitherPhase += dt * (if (c.isGigapede) 3.7f else 4.2f) * speedScale * (if (c.enraged) 1.12f else 1.0f)
             if (c.telegraphTimer > 0f) {
                 c.telegraphTimer -= dt
                 continue
@@ -1939,7 +2006,7 @@ class GameSimulation(
             val toPX = playerPos.x - c.pos.x
             val toPZ = playerPos.z - c.pos.z
             val pDist = hypot(toPX, toPZ).coerceAtLeast(0.1f)
-            val turn = (if (c.isGigapede) 2.1f else 2.5f) * dt
+            val turn = (if (c.isGigapede) 2.1f else 2.5f) * enrageMult * dt
             c.dirX += ((toPX / pDist) - c.dirX) * turn
             c.dirZ += ((toPZ / pDist) - c.dirZ) * turn
             val dLen = hypot(c.dirX, c.dirZ).coerceAtLeast(1e-4f)
@@ -2142,35 +2209,54 @@ class GameSimulation(
         for (ab in abominations) {
             if (!ab.active) continue
             ab.age += dt
-            ab.eyePulse += dt * 4.5f
-            ab.spinAngle += 0.72f * dt
+
+            // Elder Eye Abomination enrage phase below 35% HP
+            if (!ab.enraged && ab.maxHp > 0f && (ab.hp / ab.maxHp) < 0.35f) {
+                ab.enraged = true
+                powerUpBanner = "ELDER EYE ENRAGE!"
+                powerUpBannerPulse = 1.15f
+                cameraShake = maxOf(cameraShake, 0.58f)
+                audio.playEnrageSting()
+                haptics?.centipedeSplit()
+                spawnBurst(ab.pos.x, ab.pos.y, ab.pos.z, 26, 0.98f, 0.16f, 0.95f, 13f)
+            }
+
+            val enrageMult = if (ab.enraged) 1.45f else 1.0f
+            ab.eyePulse += dt * 4.5f * enrageMult
+            ab.spinAngle += 0.72f * enrageMult * dt
             ab.hitFlash = (ab.hitFlash - dt * 5f).coerceAtLeast(0f)
             if (ab.telegraphTimer > 0f) {
                 ab.telegraphTimer -= dt
                 continue
             }
 
-            ab.orbitAngle += 0.16f * dt
+            ab.orbitAngle += 0.16f * enrageMult * dt
             val targetR = 13.5f + sin(ab.age * 0.6f) * 3.5f
             ab.pos.x = cos(ab.orbitAngle) * targetR
             ab.pos.z = sin(ab.orbitAngle) * targetR
-            ab.pos.y = 4.3f + sin(ab.age * 1.4f) * 0.85f
+            ab.pos.y = 4.3f + sin(ab.age * 1.4f * enrageMult) * 0.85f
             ab.yaw = atan2(playerPos.x - ab.pos.x, playerPos.z - ab.pos.z)
 
             ab.volleyTimer -= dt
             if (ab.volleyTimer <= 0f) {
-                ab.volleyTimer = 3.6f + rng.nextFloat() * 0.8f
-                // Fires a 3-bolt eldritch fan toward the player
-                for (i in -1..1) {
-                    val spread = i * 0.24f
+                ab.volleyTimer = (3.6f + rng.nextFloat() * 0.8f) * (if (ab.enraged) 0.62f else 1.0f)
+                // Fires a 3-bolt fan normally, or a 5-bolt fan when enraged
+                val halfFan = if (ab.enraged) 2 else 1
+                val spreadStep = if (ab.enraged) 0.21f else 0.24f
+                for (i in -halfFan..halfFan) {
+                    val spread = i * spreadStep
                     val dx = playerPos.x - ab.pos.x
                     val dz = playerPos.z - ab.pos.z
                     val baseAng = atan2(dz, dx) + spread
                     val tx = ab.pos.x + cos(baseAng) * 16f
                     val tz = ab.pos.z + sin(baseAng) * 16f
-                    spawnEnemyBolt(ab.pos.x, ab.pos.y - 0.15f, ab.pos.z, tx, playerPos.y - 0.1f, tz, 14.8f)
+                    spawnEnemyBolt(
+                        ab.pos.x, ab.pos.y - 0.15f, ab.pos.z,
+                        tx, playerPos.y - 0.1f, tz,
+                        if (ab.enraged) 16.4f else 14.8f
+                    )
                 }
-                spawnBurst(ab.pos.x, ab.pos.y, ab.pos.z, 12, 0.85f, 0.12f, 0.95f, 7f)
+                spawnBurst(ab.pos.x, ab.pos.y, ab.pos.z, if (ab.enraged) 16 else 12, 0.92f, 0.12f, 0.98f, 7.5f)
             }
 
             val hitR = ab.radius + GameConstants.PLAYER_HIT_RADIUS
@@ -2473,7 +2559,64 @@ class GameSimulation(
             s.scale = 0.08f + rng.nextFloat() * 0.10f
             s.maxLife = 0.22f + rng.nextFloat() * 0.28f
             s.life = s.maxLife
+            s.style = TrailStyle.EMBERS
+            s.dirX = 0f; s.dirY = 0f; s.dirZ = 1f
+            s.spinPhase = rng.nextFloat() * 360f
         }
+    }
+
+    private fun spawnTrailParticle(
+        x: Float, y: Float, z: Float,
+        vx: Float, vy: Float, vz: Float,
+        r: Float, g: Float, b: Float,
+        style: TrailStyle,
+        intensity: Float
+    ) {
+        val s = sparks[sparkCursor]
+        sparkCursor = (sparkCursor + 1) % sparks.size
+        val len = sqrt(vx * vx + vy * vy + vz * vz).coerceAtLeast(0.01f)
+        val nx = vx / len
+        val ny = vy / len
+        val nz = vz / len
+        s.active = true
+        s.pos.set(x, y, z)
+        s.r = r; s.g = g; s.b = b
+        s.style = style
+        s.dirX = nx; s.dirY = ny; s.dirZ = nz
+        s.spinPhase = rng.nextFloat() * 360f
+        val scBoost = 0.72f + intensity * 0.55f
+        when (style) {
+            TrailStyle.EMBERS -> {
+                s.vel.set(
+                    (rng.nextFloat() - 0.5f) * 2.2f - nx * 1.4f,
+                    (rng.nextFloat() - 0.35f) * 2.0f,
+                    (rng.nextFloat() - 0.5f) * 2.2f - nz * 1.4f
+                )
+                s.scale = 0.085f * scBoost
+                s.maxLife = 0.20f + intensity * 0.16f
+            }
+            TrailStyle.RIBBON -> {
+                s.vel.set(-nx * 0.9f, -ny * 0.9f, -nz * 0.9f)
+                s.scale = 0.11f * scBoost
+                s.maxLife = 0.16f + intensity * 0.10f
+            }
+            TrailStyle.VORTEX -> {
+                s.vel.set(-nx * 0.4f, -ny * 0.4f, -nz * 0.4f)
+                s.scale = 0.34f * scBoost
+                s.maxLife = 0.24f + intensity * 0.14f
+            }
+            TrailStyle.SMOKE -> {
+                s.vel.set(
+                    (rng.nextFloat() - 0.5f) * 1.1f,
+                    1.15f + rng.nextFloat() * 1.1f,
+                    (rng.nextFloat() - 0.5f) * 1.1f
+                )
+                s.scale = 0.20f * scBoost
+                s.maxLife = 0.34f + intensity * 0.20f
+            }
+            TrailStyle.NONE -> s.active = false
+        }
+        s.life = s.maxLife
     }
 
     private fun updateSparks(dt: Float) {
@@ -2484,7 +2627,18 @@ class GameSimulation(
                 s.active = false
                 continue
             }
-            s.vel.y -= 10f * dt
+            when (s.style) {
+                TrailStyle.EMBERS -> s.vel.y -= 10f * dt
+                TrailStyle.SMOKE -> {
+                    s.vel.y += 1.4f * dt
+                    s.vel.x *= (1f - 2.2f * dt).coerceAtLeast(0f)
+                    s.vel.z *= (1f - 2.2f * dt).coerceAtLeast(0f)
+                    s.spinPhase += 110f * dt
+                }
+                TrailStyle.VORTEX -> s.spinPhase += 420f * dt
+                TrailStyle.RIBBON -> Unit
+                TrailStyle.NONE -> Unit
+            }
             s.pos.addScaled(s.vel, dt)
         }
     }
@@ -2547,13 +2701,37 @@ class GameSimulation(
         }
 
         var ceG = 0f; var ceP = 0f
+        var bossPresence = 0f
+        var enrageActive = false
         for (c in centipedes) {
             if (!c.active) continue
             audio.computePanAndAtten(c.pos.x, c.pos.y, c.pos.z, panOut)
             if (panOut[1] > ceG) { ceG = panOut[1]; ceP = panOut[0] }
+            if (c.isGigapede) {
+                bossPresence = maxOf(bossPresence, 0.5f + panOut[1] * 0.5f)
+                if (c.enraged) enrageActive = true
+            }
+        }
+        for (ab in abominations) {
+            if (!ab.active) continue
+            audio.computePanAndAtten(ab.pos.x, ab.pos.y, ab.pos.z, panOut)
+            bossPresence = maxOf(bossPresence, 0.45f + panOut[1] * 0.55f)
+            if (ab.enraged) enrageActive = true
         }
 
+        val distFromCenter = hypot(playerPos.x, playerPos.z)
+        val edgeDanger = ((distFromCenter - 18.2f) / (GameConstants.ARENA_RADIUS - 18.2f)).coerceIn(0f, 1f)
+        val waveIntensity = (spawnDirector.currentWave / 10f).coerceIn(0.18f, 0.65f)
+        val ambInt = (waveIntensity + bossPresence * 0.35f + if (enrageActive) 0.22f else 0f).coerceIn(0.18f, 1f)
+        val proximityThreat = maxOf(skG, sqG, ceG * 1.15f)
+        val hbInt = maxOf(
+            edgeDanger * 0.92f,
+            (proximityThreat - 0.35f).coerceAtLeast(0f) * 1.1f,
+            if (enrageActive) 0.72f else bossPresence * 0.45f
+        ).coerceIn(0f, 1f)
+
         audio.updateThreatLoops(skG, skP, sqG, sqP, ceG, ceP)
+        audio.updateAmbient(ambInt, hbInt)
     }
 
     private fun triggerDeath(reason: DeathReason, cause: DeathCause) {
@@ -2590,6 +2768,7 @@ class GameSimulation(
         haptics?.playerDeath()
         audio.playPlayerDeath(reason == DeathReason.VOID)
         audio.updateThreatLoops(0f, 0f, 0f, 0f, 0f, 0f)
+        audio.updateAmbient(0f, 0f)
         input.clearHeldStates()
 
         if (elapsedSeconds > bestTimeSeconds) {
@@ -2602,6 +2781,14 @@ class GameSimulation(
         if (bestComboThisRun > 0) {
             onBestComboCandidate(bestComboThisRun)
         }
+        onRunFinished(
+            RunRecord(
+                timeSeconds = elapsedSeconds,
+                kills = totalKills,
+                bestCombo = bestComboThisRun,
+                wave = spawnDirector.currentWave
+            )
+        )
         onPhaseChanged(phase)
         emitHud()
     }
@@ -2784,6 +2971,7 @@ class GameSimulation(
             wormHpRatio = wormHpRatio,
             wormSegmentsLeft = trackedWorm?.livingSegments ?: 0,
             wormIsGigapede = trackedWorm?.isGigapede == true,
+            wormEnraged = trackedWorm?.enraged == true,
             comboCount = comboCount,
             comboTimerRatio = (comboTimer / 3.2f).coerceIn(0f, 1f),
             bestCombo = bestComboThisRun,
@@ -2794,7 +2982,8 @@ class GameSimulation(
             threatMarkers = activeThreats,
             incomingAlert = incomingAlert,
             incomingAlertPulse = incomingAlertPulse,
-            activeSkinName = activeSkin.displayName
+            activeSkinName = activeSkin.displayName,
+            runMedal = MedalTier.fromSeconds(elapsedSeconds)
         )
     }
 }

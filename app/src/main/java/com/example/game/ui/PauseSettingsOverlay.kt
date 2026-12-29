@@ -61,12 +61,14 @@ fun PauseSettingsOverlay(
     onResume: () -> Unit,
     onRestart: () -> Unit,
     onSensitivityChange: (Float) -> Unit,
-    onVolumeChange: (Float) -> Unit,
+    onSfxVolumeChange: (Float) -> Unit,
+    onAmbientVolumeChange: (Float) -> Unit,
     onToggleMute: () -> Unit,
     onFovChange: (Float) -> Unit,
     onInvertYChange: (Boolean) -> Unit,
     onHapticsChange: (Boolean) -> Unit,
     onAutoFireChange: (Boolean) -> Unit,
+    onCrtFilterChange: (Boolean) -> Unit,
     onSkinSelect: (WeaponSkin) -> Unit,
     onOpenSkinGallery: () -> Unit,
     onPresetChange: (TouchLayoutPreset) -> Unit,
@@ -166,12 +168,12 @@ fun PauseSettingsOverlay(
                     ) {
                         Box(modifier = Modifier.weight(1f)) {
                             SliderRow(
-                                label = stringResource(R.string.settings_volume),
-                                valueText = if (settings.isMuted) "MUTE" else "${(settings.masterVolume * 100).roundToInt()}%",
-                                value = if (settings.isMuted) 0f else settings.masterVolume,
+                                label = stringResource(R.string.settings_sfx),
+                                valueText = if (settings.isMuted) "MUTE" else "${(settings.sfxVolume * 100).roundToInt()}%",
+                                value = if (settings.isMuted) 0f else settings.sfxVolume,
                                 range = 0f..1f,
-                                onValueChange = onVolumeChange,
-                                testTag = "volume_slider"
+                                onValueChange = onSfxVolumeChange,
+                                testTag = "sfx_volume_slider"
                             )
                         }
                         IconButton(
@@ -185,6 +187,15 @@ fun PauseSettingsOverlay(
                             )
                         }
                     }
+
+                    SliderRow(
+                        label = stringResource(R.string.settings_ambient),
+                        valueText = if (settings.isMuted) "MUTE" else "${(settings.ambientVolume * 100).roundToInt()}%",
+                        value = if (settings.isMuted) 0f else settings.ambientVolume,
+                        range = 0f..1f,
+                        onValueChange = onAmbientVolumeChange,
+                        testTag = "ambient_volume_slider"
+                    )
 
                     SliderRow(
                         label = stringResource(R.string.settings_fov),
@@ -217,14 +228,27 @@ fun PauseSettingsOverlay(
                         )
                     }
 
-                    ChoiceChipBox(
-                        label = "${stringResource(R.string.settings_autofire)}: ${stringResource(if (settings.autoFireTouch) R.string.state_on else R.string.state_off)}",
-                        selected = settings.autoFireTouch,
-                        onClick = { onAutoFireChange(!settings.autoFireTouch) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("autofire_touch_toggle")
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        ChoiceChipBox(
+                            label = "${stringResource(R.string.settings_autofire)}: ${stringResource(if (settings.autoFireTouch) R.string.state_on else R.string.state_off)}",
+                            selected = settings.autoFireTouch,
+                            onClick = { onAutoFireChange(!settings.autoFireTouch) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("autofire_touch_toggle")
+                        )
+                        ChoiceChipBox(
+                            label = "${stringResource(R.string.settings_crt)}: ${stringResource(if (settings.crtFilterEnabled) R.string.state_on else R.string.state_off)}",
+                            selected = settings.crtFilterEnabled,
+                            onClick = { onCrtFilterChange(!settings.crtFilterEnabled) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("crt_filter_toggle")
+                        )
+                    }
                 }
 
                 // Right column: Touch layout customization

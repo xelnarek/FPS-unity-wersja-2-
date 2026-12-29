@@ -13,7 +13,13 @@ import com.example.game.data.TouchLayoutPreset
 import com.example.game.data.TouchVisibilityMode
 import com.example.game.engine.GameSimulation
 import com.example.game.engine.InputController
+import com.example.game.engine.RetroPalettePreset
+import com.example.game.engine.TrailStyle
 import com.example.game.engine.WeaponSkin
+import com.example.game.engine.WeaponSlotStyle
+import com.example.game.engine.WeaponStyleSlot
+import com.example.game.engine.defaultStyleForSlot
+import com.example.game.engine.defaultWeaponStyles
 import com.example.game.render.RetroGlRenderer
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -64,6 +70,16 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                     _settings.value = _settings.value.copy(bestComboRecord = combo)
                 }
             }
+        },
+        onRunFinished = { record ->
+            viewModelScope.launch {
+                val updatedRuns = repository.saveRunRecord(record)
+                val updatedBest = maxOf(_settings.value.bestTimeSeconds, record.timeSeconds)
+                _settings.value = _settings.value.copy(
+                    bestTimeSeconds = updatedBest,
+                    topRuns = updatedRuns
+                )
+            }
         }
     )
 
@@ -94,11 +110,14 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         simulation.fovDegrees = s.fovDegrees
         simulation.invertY = s.invertY
         simulation.autoFireTouch = s.autoFireTouch
+        simulation.crtFilterEnabled = s.crtFilterEnabled
         simulation.unlockedSkinNames = s.unlockedSkins + "EMBER"
         val resolvedSkin = WeaponSkin.entries.firstOrNull { it.name == s.selectedSkinName } ?: WeaponSkin.EMBER
         simulation.activeSkin = if (resolvedSkin.name in simulation.unlockedSkinNames) resolvedSkin else WeaponSkin.EMBER
+        simulation.weaponStyles = s.weaponStyles
         haptics.enabled = s.hapticsEnabled
-        audio.masterVolume = s.masterVolume
+        audio.sfxVolume = s.sfxVolume
+        audio.ambientVolume = s.ambientVolume
         audio.isMuted = s.isMuted
     }
 
@@ -125,12 +144,28 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { repository.updateSettings { it.copy(lookSensitivity = clamped) } }
     }
 
-    fun setVolume(value: Float) {
+    fun setSfxVolume(value: Float) {
         val clamped = value.coerceIn(0f, 1f)
-        _settings.value = _settings.value.copy(masterVolume = clamped, isMuted = clamped <= 0.001f)
-        audio.masterVolume = clamped
-        audio.isMuted = clamped <= 0.001f
-        viewModelScope.launch { repository.updateSettings { it.copy(masterVolume = clamped, isMuted = clamped <= 0.001f) } }
+        val mute = clamped <= 0.001f && _settings.value.ambientVolume <= 0.001f
+        _settings.value = _settings.value.copy(sfxVolume = clamped, isMuted = mute)
+        audio.sfxVolume = clamped
+        audio.isMuted = mute
+        viewModelScope.launch { repository.updateSettings { it.copy(sfxVolume = clamped, isMuted = mute) } }
+    }
+
+    fun setAmbientVolume(value: Float) {
+        val clamped = value.coerceIn(0f, 1f)
+        val mute = clamped <= 0.001f && _settings.value.sfxVolume <= 0.001f
+        _settings.value = _settings.value.copy(ambientVolume = clamped, isMuted = mute)
+        audio.ambientVolume = clamped
+        audio.isMuted = mute
+        viewModelScope.launch { repository.updateSettings { it.copy(ambientVolume = clamped, isMuted = mute) } }
+    }
+
+    fun setCrtFilter(enabled: Boolean) {
+        _settings.value = _settings.value.copy(crtFilterEnabled = enabled)
+        simulation.crtFilterEnabled = enabled
+        viewModelScope.launch { repository.updateSettings { it.copy(crtFilterEnabled = enabled) } }
     }
 
     fun toggleMute() {
@@ -170,6 +205,78 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         _settings.value = _settings.value.copy(selectedSkinName = skin.name)
         simulation.activeSkin = skin
         viewModelScope.launch { repository.updateSettings { it.copy(selectedSkinName = skin.name) } }
+    }
+
+    private fun commitWeaponStyles(updated: Map<WeaponStyleSlot, WeaponSlotStyle>) {
+        _settings.value = _settings.value.copy(weaponStyles = updated)
+        simulation.weaponStyles = updated
+        viewModelScope.launch { repository.updateSettings { it.copy(weaponStyles = updated) } }
+    }
+
+    fun selectSlotPreset(slot: WeaponStyleSlot, preset: RetroPalettePreset) {
+        val current = _settings.value.weaponStyles[slot] ?: defaultStyleForSlot(slot)
+        val updated = _settings.value.weaponStyles.toMutableMap()
+        updated[slot] = current.copy(
+            useCustomColor = true,
+            r = preset.r,
+            g = preset.g,
+            b = preset.b,
+            presetId = preset.id
+        )
+        commitWeaponStyles(updated)
+    }
+
+    fun updateSlotRgb(slot: WeaponStyleSlot, r: Float, g: Float, b: Float) {
+        val current = _settings.value.weaponStyles[slot] ?: defaultStyleForSlot(slot)
+        val updated = _settings.value.weaponStyles.toMutableMap()
+        updated[slot] = current.copy(
+            useCustomColor = true,
+            r = r.coerceIn(0.05f, 1f),
+            g = g.coerceIn(0.05f, 1f),
+            b = b.coerceIn(0.05f, 1f),
+            presetId = "CUSTOM"
+        )
+        commitWeaponStyles(updated)
+    }
+
+    fun updateSlotTrail(slot: WeaponStyleSlot, style: TrailStyle, intensity: Float) {
+        val current = _settings.value.weaponStyles[slot] ?: defaultStyleForSlot(slot)
+        val updated = _settings.value.weaponStyles.toMutableMap()
+        updated[slot] = current.copy(
+            trailStyle = style,
+            trailIntensity = intensity.coerceIn(0.3f, 1f)
+        )
+        commitWeaponStyles(updated)
+    }
+
+    fun applyStyleToDaggerTiers(sourceSlot: WeaponStyleSlot) {
+        val src = _settings.value.weaponStyles[sourceSlot] ?: defaultStyleForSlot(sourceSlot)
+        val updated = _settings.value.weaponStyles.toMutableMap()
+        listOf(
+            WeaponStyleSlot.DAGGER_T1,
+            WeaponStyleSlot.DAGGER_T2,
+            WeaponStyleSlot.DAGGER_T3,
+            WeaponStyleSlot.DAGGER_T4
+        ).forEach { target ->
+            updated[target] = src
+        }
+        commitWeaponStyles(updated)
+    }
+
+    fun applyStyleToAllSlots(sourceSlot: WeaponStyleSlot) {
+        val src = _settings.value.weaponStyles[sourceSlot] ?: defaultStyleForSlot(sourceSlot)
+        val updated = WeaponStyleSlot.entries.associateWith { src }
+        commitWeaponStyles(updated)
+    }
+
+    fun resetSlotStyle(slot: WeaponStyleSlot) {
+        val updated = _settings.value.weaponStyles.toMutableMap()
+        updated[slot] = defaultStyleForSlot(slot)
+        commitWeaponStyles(updated)
+    }
+
+    fun resetAllWeaponStyles() {
+        commitWeaponStyles(defaultWeaponStyles())
     }
 
     fun selectPerk(id: String) {

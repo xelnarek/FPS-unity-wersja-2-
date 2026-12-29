@@ -61,6 +61,8 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.game.data.GamePhase
+import com.example.game.data.MedalTier
+import com.example.game.data.RunRecord
 import com.example.game.data.TouchVisibilityMode
 import com.example.game.engine.InputController
 import com.example.game.render.RetroGlRenderer
@@ -291,15 +293,23 @@ fun GameScreen(
 
                 // Active Centipede / Gigapede boss HP bar
                 if (hud.wormActive) {
-                    val barAccent = if (hud.wormIsGigapede) InfernalGold else BloodGem
-                    val barBorder = if (hud.wormIsGigapede) InfernalEmber else ObsidianBorder
+                    val barAccent = when {
+                        hud.wormEnraged -> BloodGem
+                        hud.wormIsGigapede -> InfernalGold
+                        else -> BloodGem
+                    }
+                    val barBorder = when {
+                        hud.wormEnraged -> BloodGem
+                        hud.wormIsGigapede -> InfernalEmber
+                        else -> ObsidianBorder
+                    }
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier
                             .padding(top = 4.dp)
                             .widthIn(min = 188.dp, max = 264.dp)
                             .background(AbyssBlack.copy(alpha = 0.72f), RoundedCornerShape(2.dp))
-                            .border(1.dp, barBorder.copy(alpha = 0.85f), RoundedCornerShape(2.dp))
+                            .border(if (hud.wormEnraged) 2.dp else 1.dp, barBorder.copy(alpha = 0.9f), RoundedCornerShape(2.dp))
                             .padding(horizontal = 8.dp, vertical = 3.dp)
                             .testTag("hud_worm_hp_bar")
                     ) {
@@ -309,7 +319,7 @@ fun GameScreen(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
-                                text = hud.wormLabel,
+                                text = if (hud.wormEnraged) "${hud.wormLabel} · ${stringResource(R.string.hud_enraged)}" else hud.wormLabel,
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontFamily = MonoFontFamily,
                                     fontSize = 9.sp,
@@ -546,12 +556,30 @@ fun GameScreen(
                     )
                     Spacer(Modifier.height(14.dp))
                     if (settings.bestTimeSeconds > 0.0) {
-                        Text(
-                            text = "${stringResource(R.string.hud_best)}  ${formatTime(settings.bestTimeSeconds)}",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = InfernalGold
-                        )
-                        Spacer(Modifier.height(18.dp))
+                        val bestMedal = MedalTier.fromSeconds(settings.bestTimeSeconds)
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "${stringResource(R.string.hud_best)}  ${formatTime(settings.bestTimeSeconds)}",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = InfernalGold
+                            )
+                            if (bestMedal != MedalTier.NONE) {
+                                MedalBadge(tier = bestMedal, tag = "title_best_medal")
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        if (settings.topRuns.isNotEmpty()) {
+                            TopRunsStrip(
+                                runs = settings.topRuns,
+                                tag = "title_top_runs"
+                            )
+                            Spacer(Modifier.height(14.dp))
+                        } else {
+                            Spacer(Modifier.height(8.dp))
+                        }
                     } else {
                         Spacer(Modifier.height(10.dp))
                     }
@@ -603,12 +631,14 @@ fun GameScreen(
                     onRequestPointerCapture()
                 },
                 onSensitivityChange = viewModel::setSensitivity,
-                onVolumeChange = viewModel::setVolume,
+                onSfxVolumeChange = viewModel::setSfxVolume,
+                onAmbientVolumeChange = viewModel::setAmbientVolume,
                 onToggleMute = viewModel::toggleMute,
                 onFovChange = viewModel::setFov,
                 onInvertYChange = viewModel::setInvertY,
                 onHapticsChange = viewModel::setHapticsEnabled,
                 onAutoFireChange = viewModel::setAutoFireTouch,
+                onCrtFilterChange = viewModel::setCrtFilter,
                 onSkinSelect = viewModel::selectWeaponSkin,
                 onOpenSkinGallery = { showSkinGallery = true },
                 onPresetChange = viewModel::setTouchPreset,
@@ -627,6 +657,12 @@ fun GameScreen(
             WeaponSkinGalleryOverlay(
                 settings = settings,
                 onSelectSkin = viewModel::selectWeaponSkin,
+                onSelectSlotPreset = viewModel::selectSlotPreset,
+                onUpdateSlotRgb = viewModel::updateSlotRgb,
+                onUpdateSlotTrail = viewModel::updateSlotTrail,
+                onApplyStyleToDaggers = viewModel::applyStyleToDaggerTiers,
+                onApplyStyleToAll = viewModel::applyStyleToAllSlots,
+                onResetSlotStyle = viewModel::resetSlotStyle,
                 onClose = { showSkinGallery = false }
             )
         }
@@ -689,6 +725,26 @@ fun GameScreen(
                             color = AshBone
                         )
                     }
+                    val nextMedal = MedalTier.nextTargetFor(hud.elapsedSeconds)
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(top = 4.dp)
+                    ) {
+                        MedalBadge(tier = hud.runMedal, tag = "death_medal_badge")
+                        if (nextMedal != null) {
+                            val remain = (nextMedal.thresholdSeconds - hud.elapsedSeconds).coerceAtLeast(0.0)
+                            Text(
+                                text = "${stringResource(R.string.hud_next_medal)}: ${nextMedal.label} (+${String.format(Locale.US, "%.1fs", remain)})",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = MonoFontFamily,
+                                    fontSize = 10.sp
+                                ),
+                                color = AshBone,
+                                modifier = Modifier.testTag("death_next_medal")
+                            )
+                        }
+                    }
 
                     Spacer(Modifier.height(10.dp))
                     // Primary run stats strip
@@ -744,7 +800,16 @@ fun GameScreen(
                         }
                     }
 
-                    Spacer(Modifier.height(16.dp))
+                    if (settings.topRuns.isNotEmpty()) {
+                        Spacer(Modifier.height(8.dp))
+                        TopRunsStrip(
+                            runs = settings.topRuns,
+                            highlightTime = hud.elapsedSeconds,
+                            tag = "death_top_runs"
+                        )
+                    }
+
+                    Spacer(Modifier.height(14.dp))
                     Button(
                         onClick = {
                             viewModel.restartGame()
@@ -834,6 +899,108 @@ private fun MicroCrosshair(
 
 private fun formatTime(seconds: Double): String {
     return String.format(Locale.US, "%.3f", seconds.coerceAtLeast(0.0))
+}
+
+@Composable
+private fun medalColor(tier: MedalTier): Color = when (tier) {
+    MedalTier.BRONZE -> InfernalEmber
+    MedalTier.SILVER -> BoneIvory
+    MedalTier.GOLD -> InfernalGold
+    MedalTier.INFERNAL -> BloodGem
+    MedalTier.NONE -> AshBone
+}
+
+@Composable
+private fun MedalBadge(tier: MedalTier, tag: String) {
+    val accent = medalColor(tier)
+    Text(
+        text = tier.label,
+        style = MaterialTheme.typography.labelSmall.copy(
+            fontFamily = MonoFontFamily,
+            fontSize = 9.sp,
+            letterSpacing = 1.4.sp,
+            fontWeight = FontWeight.Bold
+        ),
+        color = accent,
+        modifier = Modifier
+            .background(accent.copy(alpha = 0.14f), RoundedCornerShape(2.dp))
+            .border(1.dp, accent.copy(alpha = 0.75f), RoundedCornerShape(2.dp))
+            .padding(horizontal = 6.dp, vertical = 2.dp)
+            .testTag(tag)
+    )
+}
+
+@Composable
+private fun TopRunsStrip(
+    runs: List<RunRecord>,
+    highlightTime: Double? = null,
+    tag: String
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+        modifier = Modifier
+            .widthIn(min = 250.dp, max = 330.dp)
+            .background(ObsidianSurface.copy(alpha = 0.78f), RoundedCornerShape(3.dp))
+            .border(1.dp, ObsidianBorder.copy(alpha = 0.8f), RoundedCornerShape(3.dp))
+            .padding(horizontal = 10.dp, vertical = 6.dp)
+            .testTag(tag)
+    ) {
+        Text(
+            text = stringResource(R.string.hud_top_runs),
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontFamily = MonoFontFamily,
+                fontSize = 9.sp,
+                letterSpacing = 2.sp,
+                fontWeight = FontWeight.Bold
+            ),
+            color = InfernalGold
+        )
+        runs.take(5).forEachIndexed { idx, run ->
+            val isCurrent = highlightTime != null && kotlin.math.abs(run.timeSeconds - highlightTime) < 0.0005
+            val tierColor = medalColor(run.medal)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        if (isCurrent) InfernalGold.copy(alpha = 0.14f) else Color.Transparent,
+                        RoundedCornerShape(2.dp)
+                    )
+                    .padding(horizontal = 4.dp, vertical = 1.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "#${idx + 1}",
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily, fontSize = 9.sp),
+                    color = if (isCurrent) InfernalGold else AshBone
+                )
+                Text(
+                    text = formatTime(run.timeSeconds),
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = MonoFontFamily,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold
+                    ),
+                    color = if (isCurrent) InfernalGold else BoneIvory
+                )
+                Text(
+                    text = "W${run.wave} · ${run.kills}K",
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily, fontSize = 9.sp),
+                    color = AshBone
+                )
+                Text(
+                    text = run.medal.label,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = MonoFontFamily,
+                        fontSize = 8.sp,
+                        fontWeight = FontWeight.Bold
+                    ),
+                    color = tierColor
+                )
+            }
+        }
+    }
 }
 
 /**

@@ -56,8 +56,13 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.R
 import com.example.game.data.GameSettings
+import com.example.game.engine.RetroPalettePreset
+import com.example.game.engine.TrailStyle
 import com.example.game.engine.WeaponMode
 import com.example.game.engine.WeaponSkin
+import com.example.game.engine.WeaponStyleSlot
+import com.example.game.engine.defaultStyleForSlot
+import com.example.game.engine.resolveWeaponSlotRgb
 import com.example.game.render.WeaponPreviewRenderer
 import com.example.ui.theme.AbyssBlack
 import com.example.ui.theme.AshBone
@@ -78,24 +83,80 @@ import kotlin.math.roundToInt
 fun WeaponSkinGalleryOverlay(
     settings: GameSettings,
     onSelectSkin: (WeaponSkin) -> Unit,
+    onSelectSlotPreset: (WeaponStyleSlot, RetroPalettePreset) -> Unit,
+    onUpdateSlotRgb: (WeaponStyleSlot, Float, Float, Float) -> Unit,
+    onUpdateSlotTrail: (WeaponStyleSlot, TrailStyle, Float) -> Unit,
+    onApplyStyleToDaggers: (WeaponStyleSlot) -> Unit,
+    onApplyStyleToAll: (WeaponStyleSlot) -> Unit,
+    onResetSlotStyle: (WeaponStyleSlot) -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onClose)
 
     val initialSkin = WeaponSkin.entries.firstOrNull { it.name == settings.selectedSkinName } ?: WeaponSkin.EMBER
+    var studioTab by remember { mutableStateOf(0) } // 0 = SKINS, 1 = PALETTE & TRAILS
     var previewSkin by remember { mutableStateOf(initialSkin) }
     var previewWeapon by remember { mutableStateOf(WeaponMode.DAGGERS) }
+    var selectedSlot by remember { mutableStateOf(WeaponStyleSlot.DAGGER_T1) }
     val renderer = remember { WeaponPreviewRenderer() }
 
-    val isUnlocked = previewSkin == WeaponSkin.EMBER || previewSkin.name in settings.unlockedSkins
+    val equippedSkin = WeaponSkin.entries.firstOrNull { it.name == settings.selectedSkinName } ?: WeaponSkin.EMBER
+    val isUnlocked = if (studioTab == 1) true else (previewSkin == WeaponSkin.EMBER || previewSkin.name in settings.unlockedSkins)
     val isEquipped = settings.selectedSkinName == previewSkin.name && isUnlocked
-    val skinAccent = Color(previewSkin.r, previewSkin.g, previewSkin.b, 1f)
 
-    LaunchedEffect(previewSkin, previewWeapon, isUnlocked) {
-        renderer.skin = previewSkin
-        renderer.weaponMode = previewWeapon
+    val activeSlotStyle = settings.weaponStyles[selectedSlot] ?: defaultStyleForSlot(selectedSlot)
+    val slotRgbOut = remember { FloatArray(3) }
+    resolveWeaponSlotRgb(selectedSlot, activeSlotStyle, equippedSkin, slotRgbOut)
+    val slotEffectiveColor = Color(slotRgbOut[0], slotRgbOut[1], slotRgbOut[2], 1f)
+
+    val skinAccent = if (studioTab == 1) slotEffectiveColor else Color(previewSkin.r, previewSkin.g, previewSkin.b, 1f)
+
+    val slotColorMap = remember(settings.weaponStyles, equippedSkin) {
+        val tmp = FloatArray(3)
+        WeaponStyleSlot.entries.associateWith { slot ->
+            resolveWeaponSlotRgb(slot, settings.weaponStyles[slot], equippedSkin, tmp)
+            Color(tmp[0], tmp[1], tmp[2], 1f)
+        }
+    }
+    val customizedSlots = remember(settings.weaponStyles) {
+        settings.weaponStyles.filterValues { it.useCustomColor }.keys
+    }
+
+    LaunchedEffect(
+        studioTab,
+        previewSkin,
+        previewWeapon,
+        isUnlocked,
+        selectedSlot,
+        activeSlotStyle,
+        slotRgbOut[0],
+        slotRgbOut[1],
+        slotRgbOut[2]
+    ) {
+        renderer.skin = if (studioTab == 1) equippedSkin else previewSkin
+        renderer.weaponMode = if (studioTab == 1) selectedSlot.previewWeapon else previewWeapon
         renderer.isUnlocked = isUnlocked
+        if (studioTab == 1) {
+            renderer.useCustomColor = true
+            renderer.customR = slotRgbOut[0]
+            renderer.customG = slotRgbOut[1]
+            renderer.customB = slotRgbOut[2]
+            renderer.previewTier = selectedSlot.tierLevel
+            renderer.trailStyle = activeSlotStyle.trailStyle
+            renderer.trailIntensity = activeSlotStyle.trailIntensity
+        } else {
+            renderer.useCustomColor = false
+            renderer.previewTier = 2
+            val previewSlot = when (previewWeapon) {
+                WeaponMode.VOID_LANCE -> WeaponStyleSlot.VOID_LANCE
+                WeaponMode.REAPER_SCYTHE -> WeaponStyleSlot.REAPER_SCYTHE
+                WeaponMode.DAGGERS -> WeaponStyleSlot.DAGGER_T2
+            }
+            val pStyle = settings.weaponStyles[previewSlot] ?: defaultStyleForSlot(previewSlot)
+            renderer.trailStyle = pStyle.trailStyle
+            renderer.trailIntensity = pStyle.trailIntensity
+        }
     }
 
     var surfaceRef by remember { mutableStateOf<WeaponPreviewGlSurfaceView?>(null) }
@@ -164,15 +225,52 @@ fun WeaponSkinGalleryOverlay(
                         )
                     }
                 }
-                IconButton(
-                    onClick = { renderer.resetCamera() },
-                    modifier = Modifier.testTag("skin_gallery_reset_cam_button")
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.Refresh,
-                        contentDescription = stringResource(R.string.gallery_reset_view),
-                        tint = AshBone
-                    )
+                    listOf(
+                        0 to stringResource(R.string.gallery_tab_skins),
+                        1 to stringResource(R.string.gallery_tab_palette)
+                    ).forEach { (tabIdx, tabLabel) ->
+                        val active = studioTab == tabIdx
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .height(48.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(if (active) skinAccent.copy(alpha = 0.24f) else ObsidianElevated)
+                                .border(
+                                    1.dp,
+                                    if (active) skinAccent else ObsidianBorder,
+                                    RoundedCornerShape(2.dp)
+                                )
+                                .clickable { studioTab = tabIdx }
+                                .padding(horizontal = 10.dp)
+                                .testTag(if (tabIdx == 0) "gallery_tab_skins" else "gallery_tab_palette")
+                        ) {
+                            Text(
+                                text = tabLabel,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = MonoFontFamily,
+                                    fontSize = 9.sp,
+                                    letterSpacing = 1.sp,
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Normal
+                                ),
+                                color = if (active) BoneIvory else AshBone
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = { renderer.resetCamera() },
+                        modifier = Modifier.testTag("skin_gallery_reset_cam_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Refresh,
+                            contentDescription = stringResource(R.string.gallery_reset_view),
+                            tint = AshBone
+                        )
+                    }
                 }
             }
 
@@ -234,7 +332,7 @@ fun WeaponSkinGalleryOverlay(
                                 }
                             } else {
                                 Text(
-                                    text = previewWeapon.label,
+                                    text = if (studioTab == 1) "${selectedSlot.shortLabel} · ${activeSlotStyle.trailStyle.label}" else previewWeapon.label,
                                     style = MaterialTheme.typography.labelSmall.copy(
                                         fontFamily = MonoFontFamily,
                                         fontSize = 9.sp
@@ -256,42 +354,82 @@ fun WeaponSkinGalleryOverlay(
                         )
                     }
 
-                    // Weapon model preview selector chips
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        WeaponMode.entries.forEach { mode ->
-                            val selected = previewWeapon == mode
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .clip(RoundedCornerShape(2.dp))
-                                    .background(if (selected) skinAccent.copy(alpha = 0.22f) else ObsidianElevated)
-                                    .border(
-                                        1.dp,
-                                        if (selected) skinAccent else ObsidianBorder,
-                                        RoundedCornerShape(2.dp)
+                    // Weapon model preview selector chips (in Skins tab)
+                    if (studioTab == 0) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            WeaponMode.entries.forEach { mode ->
+                                val selected = previewWeapon == mode
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .clip(RoundedCornerShape(2.dp))
+                                        .background(if (selected) skinAccent.copy(alpha = 0.22f) else ObsidianElevated)
+                                        .border(
+                                            1.dp,
+                                            if (selected) skinAccent else ObsidianBorder,
+                                            RoundedCornerShape(2.dp)
+                                        )
+                                        .clickable { previewWeapon = mode }
+                                        .testTag("gallery_weapon_${mode.name.lowercase()}")
+                                ) {
+                                    Text(
+                                        text = mode.label,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFamily = MonoFontFamily,
+                                            fontSize = 10.sp
+                                        ),
+                                        color = if (selected) BoneIvory else AshBone
                                     )
-                                    .clickable { previewWeapon = mode }
-                                    .testTag("gallery_weapon_${mode.name.lowercase()}")
-                            ) {
-                                Text(
-                                    text = mode.label,
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontFamily = MonoFontFamily,
-                                        fontSize = 10.sp
-                                    ),
-                                    color = if (selected) BoneIvory else AshBone
-                                )
+                                }
                             }
+                        }
+                    } else {
+                        // Compact live readout strip underneath 3D trail preview
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(ObsidianElevated.copy(alpha = 0.9f))
+                                .border(1.dp, ObsidianBorder, RoundedCornerShape(2.dp))
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "MODEL: ${selectedSlot.previewWeapon.label}",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily, fontSize = 9.sp),
+                                color = BoneIvory
+                            )
+                            Text(
+                                text = "TRAIL: ${activeSlotStyle.trailStyle.label} ${(activeSlotStyle.trailIntensity * 100).roundToInt()}%",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily, fontSize = 9.sp),
+                                color = skinAccent
+                            )
                         }
                     }
                 }
 
-                // Right Column: Selected Skin Challenge Card + Progress + Equip CTA
+                // Right Column: Challenge Details OR Palette & Trail Studio Controls
+                if (studioTab == 1) {
+                    WeaponPaletteStudioControls(
+                        slot = selectedSlot,
+                        style = activeSlotStyle,
+                        effectiveColor = slotEffectiveColor,
+                        onSelectPreset = { preset -> onSelectSlotPreset(selectedSlot, preset) },
+                        onRgbChange = { r, g, b -> onUpdateSlotRgb(selectedSlot, r, g, b) },
+                        onTrailStyleChange = { tStyle -> onUpdateSlotTrail(selectedSlot, tStyle, activeSlotStyle.trailIntensity) },
+                        onTrailIntensityChange = { density -> onUpdateSlotTrail(selectedSlot, activeSlotStyle.trailStyle, density) },
+                        onApplyDaggers = { onApplyStyleToDaggers(selectedSlot) },
+                        onApplyAll = { onApplyStyleToAll(selectedSlot) },
+                        onResetSlot = { onResetSlotStyle(selectedSlot) },
+                        modifier = Modifier.weight(1.12f)
+                    )
+                } else {
                 Column(
                     modifier = Modifier
                         .weight(1f)
@@ -437,8 +575,17 @@ fun WeaponSkinGalleryOverlay(
                     }
                 }
             }
+            }
 
-            // Bottom Strip: All 5 Skin Selector Chips
+            // Bottom Strip: All 5 Skin Selector Chips OR 7 Weapon/Tier Style Slots
+            if (studioTab == 1) {
+                WeaponSlotSelectorRail(
+                    selectedSlot = selectedSlot,
+                    slotColors = slotColorMap,
+                    customizedSlots = customizedSlots,
+                    onSelectSlot = { selectedSlot = it }
+                )
+            } else {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -513,6 +660,7 @@ fun WeaponSkinGalleryOverlay(
                         )
                     }
                 }
+            }
             }
         }
     }
