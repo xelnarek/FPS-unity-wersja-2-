@@ -192,8 +192,8 @@ fun WeaponSkinGalleryOverlay(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
-            glView?.onPause()
             glView?.queueEvent { renderer.release() }
+            glView?.onPause()
         }
     }
 

@@ -219,6 +219,10 @@ data class HudSnapshot(
     val perkChoiceIds: List<String> = emptyList(),
     val perkChoiceDescs: List<String> = emptyList(),
     val activePerks: List<ActivePerkEntry> = emptyList(),
+    val playerHp: Int = 100,
+    val playerMaxHp: Int = 100,
+    val maxHpBonus: Int = 0,
+    val damageFlash: Float = 0f,
     val damageBonusPct: Int = 0,
     val speedBonusPct: Int = 0,
     val fireRateBonusPct: Int = 0,
@@ -405,6 +409,19 @@ class SettingsRepository(private val context: Context) {
             result = nextBank to curMap
         }
         return result
+    }
+
+    suspend fun addGemsToBank(gems: Int): Int {
+        val add = gems.coerceAtLeast(0)
+        var nextBank = 0
+        context.infernalDataStore.edit { prefs ->
+            val curBank = (prefs[Keys.GEM_BANK] ?: 0).coerceAtLeast(0)
+            nextBank = curBank + add
+            if (add > 0) {
+                prefs[Keys.GEM_BANK] = nextBank
+            }
+        }
+        return nextBank
     }
 
     suspend fun saveBestTimeIfGreater(timeSeconds: Double): Boolean {

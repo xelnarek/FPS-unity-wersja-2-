@@ -84,6 +84,12 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                     topRuns = updatedRuns
                 )
             }
+        },
+        onAbandonRunGems = { earned ->
+            viewModelScope.launch {
+                val updatedGemBank = repository.addGemsToBank(earned)
+                _settings.value = _settings.value.copy(gemBank = updatedGemBank)
+            }
         }
     )
 

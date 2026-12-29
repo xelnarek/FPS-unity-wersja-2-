@@ -28,6 +28,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.Diamond
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
@@ -93,6 +94,7 @@ fun PauseSettingsOverlay(
     onCrtFilterChange: (Boolean) -> Unit,
     onSkinSelect: (WeaponSkin) -> Unit,
     onOpenSkinGallery: () -> Unit,
+    onOpenGemShop: () -> Unit,
     onPresetChange: (TouchLayoutPreset) -> Unit,
     onScaleChange: (Float) -> Unit,
     onOpacityChange: (Float) -> Unit,
@@ -224,7 +226,7 @@ fun PauseSettingsOverlay(
                     }
                 }
 
-                // 2-Tab Switcher: USTAWIENIA / DARY I STATY
+                // Tab Switcher + Quick Shop shortcut
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -245,6 +247,31 @@ fun PauseSettingsOverlay(
                             .weight(1f)
                             .testTag("pause_tab_perks")
                     )
+                    OutlinedButton(
+                        onClick = onOpenGemShop,
+                        shape = RoundedCornerShape(2.dp),
+                        border = BorderStroke(1.dp, BloodGem.copy(alpha = 0.85f)),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("pause_shop_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Diamond,
+                            contentDescription = stringResource(R.string.shop_open),
+                            tint = BloodGem,
+                            modifier = Modifier.width(15.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = "$gemBank",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = MonoFontFamily,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = InfernalGold,
+                            maxLines = 1
+                        )
+                    }
                 }
 
                 if (selectedTab == 1) {
@@ -581,6 +608,7 @@ private fun PausePerksAndStatsTab(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                PauseStatItem(stringResource(R.string.hud_hp), "${hud.playerHp}/${hud.playerMaxHp}", BloodGem)
                 PauseStatItem(stringResource(R.string.hud_time), String.format(Locale.US, "%.2fs", hud.elapsedSeconds), BoneIvory)
                 PauseStatItem(stringResource(R.string.hud_wave), "${hud.waveNumber}", BoneIvory)
                 PauseStatItem(stringResource(R.string.hud_kills), "${hud.totalKills}", InfernalEmber)
@@ -616,7 +644,8 @@ private fun PausePerksAndStatsTab(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                PauseBonusChip(stringResource(R.string.pause_dmg), "+${hud.damageBonusPct}%", BloodGem)
+                PauseBonusChip(stringResource(R.string.pause_hp), "+${hud.maxHpBonus} PŻ", BloodGem)
+                PauseBonusChip(stringResource(R.string.pause_dmg), "+${hud.damageBonusPct}%", InfernalEmber)
                 PauseBonusChip(stringResource(R.string.pause_speed), "+${hud.speedBonusPct}%", InfernalGold)
                 PauseBonusChip(stringResource(R.string.pause_firerate), "+${hud.fireRateBonusPct}%", InfernalEmber)
                 PauseBonusChip(stringResource(R.string.pause_magnet), "+${hud.magnetBonusPct}%", HomingViolet)

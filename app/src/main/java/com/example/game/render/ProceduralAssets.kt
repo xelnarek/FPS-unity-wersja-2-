@@ -2,6 +2,7 @@ package com.example.game.render
 
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.opengl.EGL14
 import android.opengl.GLES30
 import android.opengl.GLUtils
 import java.nio.ByteBuffer
@@ -13,13 +14,19 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.random.Random
 
+internal fun hasCurrentGlContext(): Boolean =
+    EGL14.eglGetCurrentDisplay() != EGL14.EGL_NO_DISPLAY &&
+        EGL14.eglGetCurrentContext() != EGL14.EGL_NO_CONTEXT
+
 /**
  * Interleaved vertex layout: pos(3) + normal(3) + uv(2) = 8 floats / 32 bytes.
  */
 class GlMesh(vertices: FloatArray) {
     val vertexCount: Int = vertices.size / 8
-    val vboId: Int
-    val vaoId: Int
+    var vboId: Int
+        private set
+    var vaoId: Int
+        private set
 
     init {
         val vaos = IntArray(1)
@@ -56,8 +63,15 @@ class GlMesh(vertices: FloatArray) {
     }
 
     fun release() {
-        GLES30.glDeleteBuffers(1, intArrayOf(vboId), 0)
-        GLES30.glDeleteVertexArrays(1, intArrayOf(vaoId), 0)
+        val canDelete = hasCurrentGlContext()
+        if (vboId != 0) {
+            if (canDelete) GLES30.glDeleteBuffers(1, intArrayOf(vboId), 0)
+            vboId = 0
+        }
+        if (vaoId != 0) {
+            if (canDelete) GLES30.glDeleteVertexArrays(1, intArrayOf(vaoId), 0)
+            vaoId = 0
+        }
     }
 }
 
@@ -247,7 +261,9 @@ class ProceduralAssets {
         necroMesh.release()
         bossBodyMesh.release()
         bossCrownMesh.release()
-        GLES30.glDeleteTextures(3, intArrayOf(stoneTextureId, boneTextureId, whiteTextureId), 0)
+        if (hasCurrentGlContext()) {
+            GLES30.glDeleteTextures(3, intArrayOf(stoneTextureId, boneTextureId, whiteTextureId), 0)
+        }
     }
 
     private fun buildArenaTop(radius: Float, segs: Int): GlMesh {

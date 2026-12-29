@@ -33,7 +33,8 @@ class GameSimulation(
     private val onPhaseChanged: (GamePhase) -> Unit,
     private val onSkinUnlocked: (WeaponSkin) -> Unit = {},
     private val onBestComboCandidate: (Int) -> Unit = {},
-    private val onRunFinished: (RunRecord) -> Unit = {}
+    private val onRunFinished: (RunRecord) -> Unit = {},
+    private val onAbandonRunGems: (Int) -> Unit = {}
 ) {
     // Public read-only pools consumed by RetroGlRenderer on the GL thread
     val daggers = Array(GameConstants.MAX_DAGGERS) { DaggerEntity() }
@@ -131,7 +132,8 @@ class GameSimulation(
         }
 
         override fun onBossDefeatedReward() {
-            powerUpBanner = "BOSS POKONANY! +500 PKT · DAR"
+            healPlayer(40)
+            powerUpBanner = "BOSS POKONANY! +500 PKT · +40 PŻ · DAR"
             powerUpBannerPulse = 1.45f
             levelUpFlash = 1.0f
             audio.playLevelUpChord(powerTier)
@@ -246,6 +248,11 @@ class GameSimulation(
 
     // Meta-progression & Arena Events
     @Volatile private var metaLevels: Map<MetaUpgrade, Int> = emptyMap()
+    private var playerMaxHp = 100
+    private var playerHp = 100
+    var damageFlash = 0f
+        private set
+    private var gemsBankedForCurrentRun = false
     private var startingBonusGems = 0
     private var lastGemsBankEarned = 0
     private var activeArenaEvent: ArenaEventType? = null
@@ -255,6 +262,23 @@ class GameSimulation(
 
     fun setMetaUpgrades(levels: Map<MetaUpgrade, Int>) {
         metaLevels = levels
+        val nextMaxHp = 100 + metaLevel(MetaUpgrade.BLOOD_VITALITY) * 25
+        if (nextMaxHp != playerMaxHp) {
+            if (phase == GamePhase.TITLE) {
+                playerMaxHp = nextMaxHp
+                playerHp = nextMaxHp
+            } else if (phase == GamePhase.PLAYING || phase == GamePhase.PAUSED) {
+                val delta = (nextMaxHp - playerMaxHp).coerceAtLeast(0)
+                playerMaxHp = nextMaxHp
+                playerHp = (playerHp + delta).coerceAtMost(playerMaxHp)
+            }
+            emitHud()
+        }
+    }
+
+    private fun healPlayer(amount: Int) {
+        if (amount <= 0 || phase != GamePhase.PLAYING) return
+        playerHp = (playerHp + amount).coerceAtMost(playerMaxHp)
     }
 
     private fun metaLevel(upgrade: MetaUpgrade): Int =
@@ -328,6 +352,9 @@ class GameSimulation(
         perksTaken++
         if (chosen == PerkType.ABYSSAL_WARD) {
             wardCharges++
+            healPlayer(25)
+        } else {
+            healPlayer(10)
         }
         pendingPerkChoices = emptyList()
         powerUpBanner = "DAR: ${chosen.title}"
@@ -420,6 +447,13 @@ class GameSimulation(
     private var lastTitleEmittedPhase: GamePhase? = null
 
     fun startNewRun() {
+        if ((phase == GamePhase.PLAYING || phase == GamePhase.PAUSED) && !gemsBankedForCurrentRun) {
+            val earned = (totalGemsCollected - startingBonusGems).coerceAtLeast(0) + bossKills * 5
+            if (earned > 0) {
+                gemsBankedForCurrentRun = true
+                onAbandonRunGems(earned)
+            }
+        }
         resetWorld()
         phase = GamePhase.PLAYING
         audio.setPaused(false)
@@ -507,6 +541,10 @@ class GameSimulation(
         perksTaken = 0
         wardCharges = metaLevel(MetaUpgrade.SOUL_WARD)
         wardInvulnTimer = 0f
+        playerMaxHp = 100 + metaLevel(MetaUpgrade.BLOOD_VITALITY) * 25
+        playerHp = playerMaxHp
+        damageFlash = 0f
+        gemsBankedForCurrentRun = false
         overdriveRemaining = 0f
         timeRiftRemaining = 0f
         powerUpBanner = ""
@@ -666,6 +704,7 @@ class GameSimulation(
         if (overdriveRemaining > 0f) overdriveRemaining = (overdriveRemaining - realDt).coerceAtLeast(0f)
         if (timeRiftRemaining > 0f) timeRiftRemaining = (timeRiftRemaining - realDt).coerceAtLeast(0f)
         if (wardInvulnTimer > 0f) wardInvulnTimer = (wardInvulnTimer - realDt).coerceAtLeast(0f)
+        damageFlash = (damageFlash - realDt * 2.8f).coerceAtLeast(0f)
         powerUpBannerPulse = (powerUpBannerPulse - realDt * 0.72f).coerceAtLeast(0f)
         novaFlash = (novaFlash - realDt * 2.4f).coerceAtLeast(0f)
 
@@ -855,7 +894,7 @@ class GameSimulation(
             wishDir.x /= wishMag
             wishDir.z /= wishMag
         }
-        val hasteBonus = metaLevel(MetaUpgrade.HASTE_RUNES) * 0.06f
+        val hasteBonus = metaLevel(MetaUpgrade.HASTE_RUNES) * 0.07f
         val surgeSpeed = if (activeArenaEvent == ArenaEventType.BLOOD_SURGE) 0.22f else 0f
         val speedMult = 1f + perkCount(PerkType.STRAFE_PHANTOM) * 0.22f + hasteBonus + surgeSpeed
         val wishSpeed = wishMag.coerceAtMost(1f) * 11.4f * speedMult
@@ -881,7 +920,7 @@ class GameSimulation(
 
         // Jump buffer + coyote time
         if (jumpBufferTimer > 0f && coyoteTimer > 0f) {
-            val jumpMult = (1f + metaLevel(MetaUpgrade.HASTE_RUNES) * 0.025f) *
+            val jumpMult = (1f + metaLevel(MetaUpgrade.HASTE_RUNES) * 0.03f) *
                 (if (activeArenaEvent == ArenaEventType.LOW_GRAVITY_RIFT) 1.12f else 1.0f)
             playerVel.y = 9.4f * jumpMult
             grounded = false
@@ -975,7 +1014,7 @@ class GameSimulation(
             gemMagnetLockout = lockoutBase
         }
 
-        val dmgMult = 1f + perkCount(PerkType.PIERCING_SIGIL) * 0.35f + metaLevel(MetaUpgrade.DAGGER_FORGE) * 0.08f
+        val dmgMult = 1f + perkCount(PerkType.PIERCING_SIGIL) * 0.35f + metaLevel(MetaUpgrade.DAGGER_FORGE) * 0.10f
 
         when (activeWeapon) {
             WeaponMode.DAGGERS -> {
@@ -2721,6 +2760,7 @@ class GameSimulation(
     }
 
     private fun activatePowerUp(type: PowerUpType, x: Float, y: Float, z: Float) {
+        healPlayer(if (type == PowerUpType.WARD_ORB) 30 else 15)
         powerUpBanner = type.label
         powerUpBannerPulse = 1.0f
         haptics?.levelUp()
@@ -2900,6 +2940,7 @@ class GameSimulation(
     private fun advanceTier(newTier: Int) {
         powerTier = newTier
         if (newTier > peakTier) peakTier = newTier
+        healPlayer(25)
         // Exact rule: Tier 3 starts Homing at 0; Tier 4 resets Homing charges to 0
         if (newTier == 3 || newTier == 4) {
             homingCharges = 0
@@ -3359,12 +3400,12 @@ class GameSimulation(
 
     private fun triggerDeath(reason: DeathReason, cause: DeathCause) {
         if (phase != GamePhase.PLAYING) return
-        // Ward Shield absorbs lethal enemy/bolt hits (but not falling into the Void)
+        // Ward Shield and Player HP absorb enemy/bolt hits (Void fall is always lethal)
         if (reason != DeathReason.VOID) {
             if (wardInvulnTimer > 0f) return
             if (wardCharges > 0) {
                 wardCharges--
-                wardInvulnTimer = 1.6f
+                wardInvulnTimer = 1.45f
                 novaFlash = 0.85f
                 cameraShake = 0.7f
                 powerUpBanner = "TARCZA ROZBITA"
@@ -3382,7 +3423,40 @@ class GameSimulation(
                 }
                 return
             }
+
+            val hitDamage = when (cause) {
+                DeathCause.CENTIPEDE,
+                DeathCause.GIGAPEDE,
+                DeathCause.ABOMINATION,
+                DeathCause.ABYSS_KNIGHT,
+                DeathCause.KAMIKAZE,
+                DeathCause.ARENA_BOSS -> 55
+                DeathCause.SKULL2,
+                DeathCause.SHADOW_LEAPER,
+                DeathCause.NECRO_PRIEST,
+                DeathCause.TENDRIL,
+                DeathCause.SQUID -> 45
+                else -> 34
+            }
+            playerHp = (playerHp - hitDamage).coerceAtLeast(0)
+            if (playerHp > 0) {
+                wardInvulnTimer = 1.05f
+                damageFlash = 1.0f
+                cameraShake = maxOf(cameraShake, 0.58f)
+                powerUpBanner = "OBRAŻENIA -$hitDamage PŻ ($playerHp/$playerMaxHp)"
+                powerUpBannerPulse = 0.85f
+                haptics?.armorHit()
+                audio.playCritHit(playerPos.x, playerPos.y, playerPos.z, 1)
+                spawnBloodSpray(playerPos.x, playerPos.y - 0.35f, playerPos.z, count = 8, speed = 7.5f, scaleBoost = 1.15f)
+                for (eb in enemyBolts) {
+                    if (eb.active && eb.pos.distanceSqTo(playerPos) < 3.6f * 3.6f) eb.active = false
+                }
+                emitHud()
+                return
+            }
         }
+        playerHp = 0
+        gemsBankedForCurrentRun = true
         phase = GamePhase.DEAD
         deathReason = reason
         deathCause = cause
@@ -3576,8 +3650,9 @@ class GameSimulation(
                 }
             }
         }
-        val dmgBonusPct = perkCount(PerkType.PIERCING_SIGIL) * 35 + metaLevel(MetaUpgrade.DAGGER_FORGE) * 8
-        val spdBonusPct = perkCount(PerkType.STRAFE_PHANTOM) * 22 + metaLevel(MetaUpgrade.HASTE_RUNES) * 6 +
+        val maxHpBonus = metaLevel(MetaUpgrade.BLOOD_VITALITY) * 25
+        val dmgBonusPct = perkCount(PerkType.PIERCING_SIGIL) * 35 + metaLevel(MetaUpgrade.DAGGER_FORGE) * 10
+        val spdBonusPct = perkCount(PerkType.STRAFE_PHANTOM) * 22 + metaLevel(MetaUpgrade.HASTE_RUNES) * 7 +
             (if (activeArenaEvent == ArenaEventType.BLOOD_SURGE) 22 else 0)
         val rateBonusPct = perkCount(PerkType.QUICKFIRE_SIGIL) * 30 +
             (if (activeArenaEvent == ArenaEventType.BLOOD_SURGE) 35 else 0)
@@ -3636,6 +3711,10 @@ class GameSimulation(
             perkChoiceIds = pendingPerkChoices.map { it.name },
             perkChoiceDescs = pendingPerkChoices.map { it.desc },
             activePerks = activePerksSummary,
+            playerHp = playerHp,
+            playerMaxHp = playerMaxHp,
+            maxHpBonus = maxHpBonus,
+            damageFlash = damageFlash,
             damageBonusPct = dmgBonusPct,
             speedBonusPct = spdBonusPct,
             fireRateBonusPct = rateBonusPct,

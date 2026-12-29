@@ -404,7 +404,9 @@ class WeaponPreviewRenderer : GLSurfaceView.Renderer {
         assets?.release()
         assets = null
         if (program != 0) {
-            GLES30.glDeleteProgram(program)
+            if (hasCurrentGlContext()) {
+                GLES30.glDeleteProgram(program)
+            }
             program = 0
         }
     }

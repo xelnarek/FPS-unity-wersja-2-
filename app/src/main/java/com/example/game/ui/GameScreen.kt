@@ -146,8 +146,8 @@ private fun RetroArenaSurface(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
-            glView.onPause()
             glView.queueEvent { renderer.release() }
+            glView.onPause()
         }
     }
 
@@ -175,7 +175,7 @@ private fun GameHudAndOverlays(
 
     androidx.compose.runtime.LaunchedEffect(hud.phase) {
         if (hud.phase != GamePhase.PAUSED) showSkinGallery = false
-        if (hud.phase == GamePhase.PLAYING || hud.phase == GamePhase.PAUSED) showGemShop = false
+        if (hud.phase == GamePhase.PLAYING) showGemShop = false
     }
 
     BackHandler(enabled = (hud.phase == GamePhase.PLAYING || hud.phase == GamePhase.PAUSED) && !showSkinGallery && !showGemShop) {
@@ -191,6 +191,12 @@ private fun GameHudAndOverlays(
 
         // Minimalist active-play HUD
         if (hud.phase == GamePhase.PLAYING || hud.phase == GamePhase.PAUSED) {
+            if (hud.phase == GamePhase.PLAYING) {
+                DamageVignetteOverlay(
+                    hpRatio = if (hud.playerMaxHp > 0) hud.playerHp.toFloat() / hud.playerMaxHp.toFloat() else 1f,
+                    damageFlash = hud.damageFlash
+                )
+            }
             val showTouch = when (settings.touchVisibility) {
                 TouchVisibilityMode.ALWAYS -> true
                 TouchVisibilityMode.HIDDEN -> false
@@ -278,6 +284,13 @@ private fun GameHudAndOverlays(
                         )
                     }
                 }
+
+                PlayerHealthHudBar(
+                    hp = hud.playerHp,
+                    maxHp = hud.playerMaxHp,
+                    damageFlash = hud.damageFlash,
+                    modifier = Modifier.padding(top = 4.dp)
+                )
 
                 // Weapon badge (tappable to cycle) + quick swap + Live Rank + Power-Up timers
                 FlowRow(
@@ -800,7 +813,7 @@ private fun GameHudAndOverlays(
 
         // Pause & Settings Overlay
         AnimatedVisibility(
-            visible = hud.phase == GamePhase.PAUSED && !showSkinGallery,
+            visible = hud.phase == GamePhase.PAUSED && !showSkinGallery && !showGemShop,
             enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.96f, animationSpec = tween(180)),
             exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.97f, animationSpec = tween(140))
         ) {
@@ -810,11 +823,13 @@ private fun GameHudAndOverlays(
                 gemBank = settings.gemBank,
                 onResume = {
                     showSkinGallery = false
+                    showGemShop = false
                     viewModel.resumeGame()
                     onRequestPointerCapture()
                 },
                 onRestart = {
                     showSkinGallery = false
+                    showGemShop = false
                     viewModel.restartGame()
                     onRequestPointerCapture()
                 },
@@ -829,6 +844,7 @@ private fun GameHudAndOverlays(
                 onCrtFilterChange = viewModel::setCrtFilter,
                 onSkinSelect = viewModel::selectWeaponSkin,
                 onOpenSkinGallery = { showSkinGallery = true },
+                onOpenGemShop = { showGemShop = true },
                 onPresetChange = viewModel::setTouchPreset,
                 onScaleChange = viewModel::setTouchScale,
                 onOpacityChange = viewModel::setTouchOpacity,
@@ -1167,9 +1183,9 @@ private fun GameHudAndOverlays(
             }
         }
 
-        // Permanent Blood Gem Shop Overlay (accessible from Title & Death screens)
+        // Permanent Blood Gem Shop Overlay (accessible from Title, Pause & Death screens)
         AnimatedVisibility(
-            visible = showGemShop && (hud.phase == GamePhase.TITLE || hud.phase == GamePhase.DEAD),
+            visible = showGemShop && (hud.phase == GamePhase.TITLE || hud.phase == GamePhase.PAUSED || hud.phase == GamePhase.DEAD),
             enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.96f, animationSpec = tween(180)),
             exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.97f, animationSpec = tween(140))
         ) {

@@ -7,6 +7,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,7 +24,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Diamond
+import androidx.compose.material.icons.filled.DirectionsRun
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Whatshot
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -34,6 +42,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -46,6 +56,7 @@ import com.example.ui.theme.AbyssBlack
 import com.example.ui.theme.AshBone
 import com.example.ui.theme.BloodGem
 import com.example.ui.theme.BoneIvory
+import com.example.ui.theme.HomingViolet
 import com.example.ui.theme.InfernalEmber
 import com.example.ui.theme.InfernalGold
 import com.example.ui.theme.MonoFontFamily
@@ -53,6 +64,7 @@ import com.example.ui.theme.ObsidianBorder
 import com.example.ui.theme.ObsidianElevated
 import com.example.ui.theme.ObsidianSurface
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun GemShopOverlay(
     gemBank: Int,
@@ -62,6 +74,10 @@ fun GemShopOverlay(
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onClose)
+
+    val hpLvl = metaUpgrades[MetaUpgrade.BLOOD_VITALITY] ?: 0
+    val dmgLvl = metaUpgrades[MetaUpgrade.DAGGER_FORGE] ?: 0
+    val spdLvl = metaUpgrades[MetaUpgrade.HASTE_RUNES] ?: 0
 
     Box(
         contentAlignment = Alignment.Center,
@@ -73,7 +89,7 @@ fun GemShopOverlay(
     ) {
         Column(
             modifier = Modifier
-                .widthIn(max = 640.dp)
+                .widthIn(max = 660.dp)
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(4.dp))
                 .background(ObsidianSurface.copy(alpha = 0.97f))
@@ -88,7 +104,8 @@ fun GemShopOverlay(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.weight(1f)
                 ) {
                     IconButton(
                         onClick = onClose,
@@ -105,7 +122,7 @@ fun GemShopOverlay(
                         text = stringResource(R.string.shop_title),
                         style = MaterialTheme.typography.titleMedium.copy(
                             fontFamily = MonoFontFamily,
-                            letterSpacing = 1.4.sp,
+                            letterSpacing = 1.2.sp,
                             fontWeight = FontWeight.Bold
                         ),
                         color = BoneIvory,
@@ -113,6 +130,8 @@ fun GemShopOverlay(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+
+                Spacer(Modifier.width(8.dp))
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -140,11 +159,59 @@ fun GemShopOverlay(
                 }
             }
 
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(6.dp))
+
+            // Active permanent bonuses summary strip
+            Column(
+                verticalArrangement = Arrangement.spacedBy(5.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(AbyssBlack.copy(alpha = 0.55f), RoundedCornerShape(3.dp))
+                    .border(1.dp, ObsidianBorder.copy(alpha = 0.85f), RoundedCornerShape(3.dp))
+                    .padding(horizontal = 10.dp, vertical = 7.dp)
+                    .testTag("shop_summary_strip")
+            ) {
+                Text(
+                    text = stringResource(R.string.shop_summary_header),
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = MonoFontFamily,
+                        fontSize = 9.5.sp,
+                        letterSpacing = 1.1.sp,
+                        fontWeight = FontWeight.Bold
+                    ),
+                    color = AshBone
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    ShopSummaryBadge(
+                        icon = Icons.Filled.Favorite,
+                        label = stringResource(R.string.shop_stat_hp),
+                        value = "${100 + hpLvl * 25} PŻ (+${hpLvl * 25})",
+                        accent = BloodGem
+                    )
+                    ShopSummaryBadge(
+                        icon = Icons.Filled.Bolt,
+                        label = stringResource(R.string.shop_stat_dmg),
+                        value = "+${dmgLvl * 10}%",
+                        accent = InfernalEmber
+                    )
+                    ShopSummaryBadge(
+                        icon = Icons.Filled.DirectionsRun,
+                        label = stringResource(R.string.shop_stat_spd),
+                        value = "+${spdLvl * 7}%",
+                        accent = InfernalGold
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
 
             Column(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier
+                    .weight(1f, fill = false)
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
             ) {
@@ -153,6 +220,9 @@ fun GemShopOverlay(
                     val nextCost = upgrade.costForNextLevel(currentLvl)
                     val isMaxed = nextCost == null
                     val canAfford = nextCost != null && gemBank >= nextCost
+                    val (icon, accent) = upgradeVisuals(upgrade)
+                    val currentBonusStr = upgrade.formatTotalBonus(currentLvl)
+                    val nextBonusStr = if (isMaxed) null else upgrade.formatTotalBonus(currentLvl + 1)
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -164,14 +234,29 @@ fun GemShopOverlay(
                                 width = 1.dp,
                                 color = when {
                                     isMaxed -> InfernalGold.copy(alpha = 0.7f)
-                                    canAfford -> BloodGem.copy(alpha = 0.75f)
+                                    canAfford -> accent.copy(alpha = 0.8f)
                                     else -> ObsidianBorder
                                 },
                                 shape = RoundedCornerShape(3.dp)
                             )
-                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                            .padding(horizontal = 10.dp, vertical = 10.dp)
                             .testTag("shop_card_${upgrade.name.lowercase()}")
                     ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(38.dp)
+                                .background(accent.copy(alpha = 0.14f), RoundedCornerShape(3.dp))
+                                .border(1.dp, accent.copy(alpha = 0.55f), RoundedCornerShape(3.dp))
+                        ) {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = upgrade.title,
+                                tint = if (isMaxed) InfernalGold else accent,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+
                         Column(
                             modifier = Modifier.weight(1f),
                             verticalArrangement = Arrangement.spacedBy(3.dp)
@@ -197,16 +282,20 @@ fun GemShopOverlay(
                                         fontSize = 9.5.sp,
                                         fontWeight = FontWeight.Bold
                                     ),
-                                    color = InfernalEmber
+                                    color = accent
                                 )
                             }
                             Text(
-                                text = upgrade.bonusPerLevelLabel,
+                                text = if (nextBonusStr != null) {
+                                    "${upgrade.bonusPerLevelLabel}  ·  $currentBonusStr → $nextBonusStr"
+                                } else {
+                                    "${upgrade.bonusPerLevelLabel}  ·  $currentBonusStr"
+                                },
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontFamily = MonoFontFamily,
                                     fontSize = 10.sp
                                 ),
-                                color = InfernalGold.copy(alpha = 0.92f)
+                                color = InfernalGold.copy(alpha = 0.94f)
                             )
                             Text(
                                 text = upgrade.desc,
@@ -224,7 +313,7 @@ fun GemShopOverlay(
                                             .width(16.dp)
                                             .height(5.dp)
                                             .background(
-                                                color = if (filled) InfernalGold else ObsidianBorder,
+                                                color = if (filled) accent else ObsidianBorder,
                                                 shape = RoundedCornerShape(1.dp)
                                             )
                                     )
@@ -240,7 +329,7 @@ fun GemShopOverlay(
                                 border = BorderStroke(1.dp, InfernalGold.copy(alpha = 0.7f)),
                                 modifier = Modifier
                                     .height(48.dp)
-                                    .widthIn(min = 104.dp)
+                                    .widthIn(min = 100.dp)
                                     .testTag("shop_buy_${upgrade.name.lowercase()}")
                             ) {
                                 Text(
@@ -258,12 +347,12 @@ fun GemShopOverlay(
                                 enabled = canAfford,
                                 shape = RoundedCornerShape(2.dp),
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = BloodGem,
+                                    containerColor = accent,
                                     disabledContainerColor = ObsidianBorder.copy(alpha = 0.45f)
                                 ),
                                 modifier = Modifier
                                     .height(48.dp)
-                                    .widthIn(min = 104.dp)
+                                    .widthIn(min = 100.dp)
                                     .testTag("shop_buy_${upgrade.name.lowercase()}")
                             ) {
                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -290,6 +379,55 @@ fun GemShopOverlay(
                     }
                 }
             }
+
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = stringResource(R.string.shop_earn_hint),
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
+                color = AshBone.copy(alpha = 0.85f)
+            )
         }
     }
+}
+
+@Composable
+private fun ShopSummaryBadge(
+    icon: ImageVector,
+    label: String,
+    value: String,
+    accent: Color
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = Modifier
+            .background(accent.copy(alpha = 0.12f), RoundedCornerShape(2.dp))
+            .border(1.dp, accent.copy(alpha = 0.5f), RoundedCornerShape(2.dp))
+            .padding(horizontal = 7.dp, vertical = 3.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = accent,
+            modifier = Modifier.size(12.dp)
+        )
+        Text(
+            text = "$label $value",
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontFamily = MonoFontFamily,
+                fontSize = 9.5.sp,
+                fontWeight = FontWeight.Bold
+            ),
+            color = BoneIvory
+        )
+    }
+}
+
+private fun upgradeVisuals(upgrade: MetaUpgrade): Pair<ImageVector, Color> = when (upgrade) {
+    MetaUpgrade.BLOOD_VITALITY -> Icons.Filled.Favorite to BloodGem
+    MetaUpgrade.DAGGER_FORGE -> Icons.Filled.Bolt to InfernalEmber
+    MetaUpgrade.HASTE_RUNES -> Icons.Filled.DirectionsRun to InfernalGold
+    MetaUpgrade.BLOOD_SIPHON -> Icons.Filled.AutoAwesome to HomingViolet
+    MetaUpgrade.SOUL_WARD -> Icons.Filled.Shield to Color(0xFF42D6B8)
+    MetaUpgrade.ARCANE_START -> Icons.Filled.Whatshot to InfernalGold
 }

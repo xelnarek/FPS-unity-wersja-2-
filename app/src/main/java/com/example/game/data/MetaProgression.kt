@@ -10,17 +10,24 @@ enum class MetaUpgrade(
     val maxLevel: Int,
     val costs: List<Int>
 ) {
+    BLOOD_VITALITY(
+        title = "WITALNOŚĆ KRWI",
+        desc = "Trwale zwiększa maksymalne punkty zdrowia (PŻ) w każdym podejściu.",
+        bonusPerLevelLabel = "+25 Maks. PŻ / poz.",
+        maxLevel = 5,
+        costs = listOf(20, 45, 80, 125, 185)
+    ),
     DAGGER_FORGE(
-        title = "KUŹNIA OSTRZY",
-        desc = "Zwiększa obrażenia zadawane przez każdą broń oraz samonaprowadzanie.",
-        bonusPerLevelLabel = "+8% obrażeń / poz.",
+        title = "KUŹNIA SZTYLETÓW",
+        desc = "Trwale zwiększa obrażenia sztyletów, lancy, kosy i samonaprowadzania.",
+        bonusPerLevelLabel = "+10% obrażeń / poz.",
         maxLevel = 5,
         costs = listOf(25, 50, 85, 130, 190)
     ),
     HASTE_RUNES(
-        title = "RUNY POŚPIECHU",
-        desc = "Zwiększa szybkość biegu po arenie oraz wysokość skoku.",
-        bonusPerLevelLabel = "+6% prędkości / poz.",
+        title = "RUNY SZYBKOŚCI",
+        desc = "Trwale zwiększa szybkość ruchu po arenie oraz wysokość skoku.",
+        bonusPerLevelLabel = "+7% szybkości / poz.",
         maxLevel = 5,
         costs = listOf(20, 45, 75, 115, 170)
     ),
@@ -49,6 +56,18 @@ enum class MetaUpgrade(
     fun costForNextLevel(currentLevel: Int): Int? {
         if (currentLevel < 0 || currentLevel >= maxLevel) return null
         return costs.getOrNull(currentLevel)
+    }
+
+    fun formatTotalBonus(level: Int): String {
+        val lvl = level.coerceIn(0, maxLevel)
+        return when (this) {
+            BLOOD_VITALITY -> "+${lvl * 25} PŻ"
+            DAGGER_FORGE -> "+${lvl * 10}%"
+            HASTE_RUNES -> "+${lvl * 7}%"
+            BLOOD_SIPHON -> "+${lvl * 15}%"
+            SOUL_WARD -> "+$lvl tar."
+            ARCANE_START -> "+${lvl * 4} klej."
+        }
     }
 }
 

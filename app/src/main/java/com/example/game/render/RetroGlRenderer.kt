@@ -209,6 +209,7 @@ class RetroGlRenderer(
         val timeSec = ((now % 1_000_000_000_000L) * 1e-9).toFloat()
         val pulseAberration = maxOf(
             simulation.deathFlash * 0.95f,
+            simulation.damageFlash * 0.72f,
             simulation.getNovaFlash() * 0.75f,
             simulation.levelUpFlash * 0.55f,
             simulation.critPulse * 0.42f,
@@ -221,6 +222,9 @@ class RetroGlRenderer(
         if (simulation.deathFlash > 0.01f) {
             GLES30.glUniform3f(uFlashColor, 0.92f, 0.08f, 0.08f)
             GLES30.glUniform1f(uFlashAmount, simulation.deathFlash * 0.55f)
+        } else if (simulation.damageFlash > 0.01f) {
+            GLES30.glUniform3f(uFlashColor, 0.92f, 0.08f, 0.12f)
+            GLES30.glUniform1f(uFlashAmount, simulation.damageFlash * 0.38f)
         } else if (simulation.getNovaFlash() > 0.01f) {
             GLES30.glUniform3f(uFlashColor, 0.72f, 0.18f, 1.0f)
             GLES30.glUniform1f(uFlashAmount, simulation.getNovaFlash() * 0.45f)
@@ -1383,32 +1387,33 @@ class RetroGlRenderer(
     fun release() {
         assets?.release()
         assets = null
+        val canDelete = hasCurrentGlContext()
         if (fboId != 0) {
-            GLES30.glDeleteFramebuffers(1, intArrayOf(fboId), 0)
+            if (canDelete) GLES30.glDeleteFramebuffers(1, intArrayOf(fboId), 0)
             fboId = 0
         }
         if (fboColorTex != 0) {
-            GLES30.glDeleteTextures(1, intArrayOf(fboColorTex), 0)
+            if (canDelete) GLES30.glDeleteTextures(1, intArrayOf(fboColorTex), 0)
             fboColorTex = 0
         }
         if (fboDepthRbo != 0) {
-            GLES30.glDeleteRenderbuffers(1, intArrayOf(fboDepthRbo), 0)
+            if (canDelete) GLES30.glDeleteRenderbuffers(1, intArrayOf(fboDepthRbo), 0)
             fboDepthRbo = 0
         }
         if (worldProgram != 0) {
-            GLES30.glDeleteProgram(worldProgram)
+            if (canDelete) GLES30.glDeleteProgram(worldProgram)
             worldProgram = 0
         }
         if (blitProgram != 0) {
-            GLES30.glDeleteProgram(blitProgram)
+            if (canDelete) GLES30.glDeleteProgram(blitProgram)
             blitProgram = 0
         }
         if (blitVbo != 0) {
-            GLES30.glDeleteBuffers(1, intArrayOf(blitVbo), 0)
+            if (canDelete) GLES30.glDeleteBuffers(1, intArrayOf(blitVbo), 0)
             blitVbo = 0
         }
         if (blitVao != 0) {
-            GLES30.glDeleteVertexArrays(1, intArrayOf(blitVao), 0)
+            if (canDelete) GLES30.glDeleteVertexArrays(1, intArrayOf(blitVao), 0)
             blitVao = 0
         }
     }

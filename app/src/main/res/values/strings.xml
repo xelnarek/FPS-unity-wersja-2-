@@ -149,6 +149,13 @@
     <string name="pause_speed">SZYBKOŚĆ</string>
     <string name="pause_firerate">SZYBKOSTRZ.</string>
     <string name="pause_magnet">MAGNES</string>
+    <string name="pause_hp">ZDROWIE</string>
+    <string name="hud_hp">PŻ</string>
+    <string name="shop_summary_header">AKTYWNE STAŁE BONUSY</string>
+    <string name="shop_earn_hint">Klejnoty krwi zbierane na arenie (+5 za Bossa) trafiają trwale do banku po zakończeniu lub restarcie biegu.</string>
+    <string name="shop_stat_hp">ZDR.</string>
+    <string name="shop_stat_dmg">OBR.</string>
+    <string name="shop_stat_spd">PRĘDK.</string>
     <string name="hud_event_prefix">WYDARZENIE</string>
     <string name="hud_time">CZAS</string>
     <string name="death_gems_banked">DO BANKU</string>

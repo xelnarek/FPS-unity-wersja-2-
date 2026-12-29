@@ -22,6 +22,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -626,6 +629,108 @@ fun ArenaEventHudBanner(
                     .background(accent, RoundedCornerShape(1.dp))
             )
         }
+    }
+}
+
+@Composable
+fun PlayerHealthHudBar(
+    hp: Int,
+    maxHp: Int,
+    damageFlash: Float,
+    modifier: Modifier = Modifier
+) {
+    val safeMax = maxHp.coerceAtLeast(1)
+    val safeHp = hp.coerceIn(0, safeMax)
+    val ratio = (safeHp.toFloat() / safeMax.toFloat()).coerceIn(0f, 1f)
+    val isLow = ratio <= 0.35f
+    val smoothRatio by animateFloatAsState(
+        targetValue = ratio,
+        animationSpec = tween(durationMillis = 140),
+        label = "player_hp_fill"
+    )
+    val barColor by animateColorAsState(
+        targetValue = when {
+            damageFlash > 0.25f -> BoneIvory
+            isLow -> BloodGem
+            ratio > 0.65f -> InfernalEmber
+            else -> InfernalGold
+        },
+        animationSpec = tween(durationMillis = 140),
+        label = "player_hp_color"
+    )
+    val pulseScale by animateFloatAsState(
+        targetValue = if (damageFlash > 0.2f) 1.07f else 1.0f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+        label = "player_hp_scale"
+    )
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = modifier
+            .graphicsLayer {
+                scaleX = pulseScale
+                scaleY = pulseScale
+            }
+            .widthIn(min = 164.dp, max = 236.dp)
+            .background(AbyssBlack.copy(alpha = 0.62f), RoundedCornerShape(2.dp))
+            .border(
+                width = 1.dp,
+                color = if (isLow || damageFlash > 0.2f) BloodGem.copy(alpha = 0.9f) else ObsidianBorder.copy(alpha = 0.8f),
+                shape = RoundedCornerShape(2.dp)
+            )
+            .padding(horizontal = 8.dp, vertical = 3.dp)
+            .testTag("hud_player_hp_bar")
+    ) {
+        Icon(
+            imageVector = Icons.Filled.Favorite,
+            contentDescription = stringResource(R.string.hud_hp),
+            tint = if (isLow) BloodGem else InfernalEmber,
+            modifier = Modifier.size(12.dp)
+        )
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .height(6.dp)
+                .background(ObsidianSurface.copy(alpha = 0.95f), RoundedCornerShape(1.dp))
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(smoothRatio)
+                    .height(6.dp)
+                    .background(barColor, RoundedCornerShape(1.dp))
+            )
+        }
+        Text(
+            text = "$safeHp/$safeMax",
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontFamily = MonoFontFamily,
+                fontSize = 9.5.sp,
+                fontWeight = FontWeight.Bold
+            ),
+            color = if (isLow) BloodGem else BoneIvory,
+            modifier = Modifier.testTag("hud_player_hp_text")
+        )
+    }
+}
+
+@Composable
+fun DamageVignetteOverlay(
+    hpRatio: Float,
+    damageFlash: Float,
+    modifier: Modifier = Modifier
+) {
+    val lowDanger = ((0.38f - hpRatio) / 0.38f).coerceIn(0f, 1f) * 0.28f
+    val alpha = maxOf(damageFlash.coerceIn(0f, 1f) * 0.45f, lowDanger)
+    if (alpha <= 0.02f) return
+    Canvas(modifier = modifier.fillMaxSize()) {
+        drawRect(
+            brush = Brush.radialGradient(
+                colors = listOf(Color.Transparent, BloodGem.copy(alpha = alpha)),
+                center = Offset(size.width * 0.5f, size.height * 0.5f),
+                radius = size.maxDimension * 0.58f
+            )
+        )
     }
 }
 
