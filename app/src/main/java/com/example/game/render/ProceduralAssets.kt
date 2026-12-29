@@ -584,12 +584,14 @@ class ProceduralAssets {
     private fun createStoneTexture(): Int {
         val size = 64
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val pixels = IntArray(size * size)
         val rng = Random(1337)
         for (y in 0 until size) {
+            val ty = y % 32
+            val offsetRow = (y / 32) * 16
+            val rowBase = y * size
             for (x in 0 until size) {
                 val tx = x % 32
-                val ty = y % 32
-                val offsetRow = (y / 32) * 16
                 val mortar = ty == 0 || ty == 31 || ((x + offsetRow) % 32 == 0)
                 val crack = (x * 7 + y * 13) % 97 == 0
                 val n = rng.nextInt(-10, 11)
@@ -601,24 +603,28 @@ class ProceduralAssets {
                 val r = (base + if (mortar) 4 else 8).coerceIn(8, 120)
                 val g = (base + 1).coerceIn(6, 110)
                 val b = (base + 7).coerceIn(10, 128)
-                bmp.setPixel(x, y, Color.rgb(r, g, b))
+                pixels[rowBase + x] = Color.rgb(r, g, b)
             }
         }
+        bmp.setPixels(pixels, 0, size, 0, 0, size, size)
         return uploadPixelTexture(bmp, repeat = true)
     }
 
     private fun createBoneTexture(): Int {
         val size = 32
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val pixels = IntArray(size * size)
         val rng = Random(420)
         for (y in 0 until size) {
+            val band = if (y % 8 == 0) -24 else 0
+            val rowBase = y * size
             for (x in 0 until size) {
-                val band = if (y % 8 == 0) -24 else 0
                 val n = rng.nextInt(-14, 15)
                 val v = (204 + band + n).coerceIn(90, 240)
-                bmp.setPixel(x, y, Color.rgb(v, (v * 0.90f).toInt(), (v * 0.78f).toInt()))
+                pixels[rowBase + x] = Color.rgb(v, (v * 0.90f).toInt(), (v * 0.78f).toInt())
             }
         }
+        bmp.setPixels(pixels, 0, size, 0, 0, size, size)
         return uploadPixelTexture(bmp, repeat = true)
     }
 

@@ -1,6 +1,7 @@
 package com.example.game.ui
 
 import android.content.Context
+import android.graphics.PixelFormat
 import android.opengl.GLSurfaceView
 import android.os.Build
 import android.view.InputDevice
@@ -53,6 +54,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -70,6 +72,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.game.data.GamePhase
@@ -91,13 +96,73 @@ import com.example.ui.theme.ObsidianElevated
 import com.example.ui.theme.ObsidianSurface
 import java.util.Locale
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun GameScreen(
     viewModel: GameViewModel,
     onRequestPointerCapture: () -> Unit,
     onReleasePointerCapture: () -> Unit,
     modifier: Modifier = Modifier
+) {
+    Box(modifier = modifier.fillMaxSize().background(AbyssBlack)) {
+        // Isolated 480x270 OpenGL ES 3.0 arena surface (unaffected by 60Hz HUD ticks)
+        RetroArenaSurface(
+            renderer = viewModel.renderer,
+            input = viewModel.input,
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("game_gl_surface")
+        )
+
+        GameHudAndOverlays(
+            viewModel = viewModel,
+            onRequestPointerCapture = onRequestPointerCapture,
+            onReleasePointerCapture = onReleasePointerCapture
+        )
+    }
+}
+
+@Composable
+private fun RetroArenaSurface(
+    renderer: RetroGlRenderer,
+    input: InputController,
+    modifier: Modifier = Modifier
+) {
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var surfaceViewRef by remember { mutableStateOf<RetroGlSurfaceView?>(null) }
+
+    DisposableEffect(lifecycleOwner, surfaceViewRef) {
+        val glView = surfaceViewRef ?: return@DisposableEffect onDispose {}
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> glView.onResume()
+                Lifecycle.Event.ON_PAUSE -> glView.onPause()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            glView.onPause()
+            glView.queueEvent { renderer.release() }
+        }
+    }
+
+    AndroidView(
+        factory = { ctx ->
+            RetroGlSurfaceView(ctx, renderer, input).also {
+                surfaceViewRef = it
+            }
+        },
+        modifier = modifier
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun GameHudAndOverlays(
+    viewModel: GameViewModel,
+    onRequestPointerCapture: () -> Unit,
+    onReleasePointerCapture: () -> Unit
 ) {
     val hud by viewModel.hud.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
@@ -116,16 +181,7 @@ fun GameScreen(
         }
     }
 
-    Box(modifier = modifier.fillMaxSize().background(AbyssBlack)) {
-        // 480x270 nearest-neighbor OpenGL ES 3.0 arena surface
-        AndroidView(
-            factory = { ctx ->
-                RetroGlSurfaceView(ctx, viewModel.renderer, viewModel.input)
-            },
-            modifier = Modifier
-                .fillMaxSize()
-                .testTag("game_gl_surface")
-        )
+    Box(modifier = Modifier.fillMaxSize()) {
 
         // Minimalist active-play HUD
         if (hud.phase == GamePhase.PLAYING || hud.phase == GamePhase.PAUSED) {
@@ -449,7 +505,7 @@ fun GameScreen(
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
                         .safeDrawingPadding()
-                        .padding(end = 18.dp, bottom = 84.dp)
+                        .padding(end = 16.dp, bottom = 148.dp)
                 )
 
                 SpeedDaggerJumpGauge(
@@ -1107,7 +1163,8 @@ private class RetroGlSurfaceView(
 ) : GLSurfaceView(context) {
     init {
         setEGLContextClientVersion(3)
-        setEGLConfigChooser(8, 8, 8, 0, 16, 0)
+        holder.setFormat(PixelFormat.OPAQUE)
+        setEGLConfigChooser(8, 8, 8, 8, 16, 0)
         preserveEGLContextOnPause = true
         setRenderer(renderer)
         renderMode = RENDERMODE_CONTINUOUSLY

@@ -78,6 +78,7 @@ class RetroGlRenderer(
     private val slotRgb = FloatArray(3)
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
+        release()
         GLES30.glClearColor(0f, 0f, 0f, 1f)
         GLES30.glEnable(GLES30.GL_DEPTH_TEST)
         GLES30.glEnable(GLES30.GL_CULL_FACE)
@@ -991,13 +992,34 @@ class RetroGlRenderer(
     fun release() {
         assets?.release()
         assets = null
-        if (fboId != 0) GLES30.glDeleteFramebuffers(1, intArrayOf(fboId), 0)
-        if (fboColorTex != 0) GLES30.glDeleteTextures(1, intArrayOf(fboColorTex), 0)
-        if (fboDepthRbo != 0) GLES30.glDeleteRenderbuffers(1, intArrayOf(fboDepthRbo), 0)
-        if (worldProgram != 0) GLES30.glDeleteProgram(worldProgram)
-        if (blitProgram != 0) GLES30.glDeleteProgram(blitProgram)
-        if (blitVbo != 0) GLES30.glDeleteBuffers(1, intArrayOf(blitVbo), 0)
-        if (blitVao != 0) GLES30.glDeleteVertexArrays(1, intArrayOf(blitVao), 0)
+        if (fboId != 0) {
+            GLES30.glDeleteFramebuffers(1, intArrayOf(fboId), 0)
+            fboId = 0
+        }
+        if (fboColorTex != 0) {
+            GLES30.glDeleteTextures(1, intArrayOf(fboColorTex), 0)
+            fboColorTex = 0
+        }
+        if (fboDepthRbo != 0) {
+            GLES30.glDeleteRenderbuffers(1, intArrayOf(fboDepthRbo), 0)
+            fboDepthRbo = 0
+        }
+        if (worldProgram != 0) {
+            GLES30.glDeleteProgram(worldProgram)
+            worldProgram = 0
+        }
+        if (blitProgram != 0) {
+            GLES30.glDeleteProgram(blitProgram)
+            blitProgram = 0
+        }
+        if (blitVbo != 0) {
+            GLES30.glDeleteBuffers(1, intArrayOf(blitVbo), 0)
+            blitVbo = 0
+        }
+        if (blitVao != 0) {
+            GLES30.glDeleteVertexArrays(1, intArrayOf(blitVao), 0)
+            blitVao = 0
+        }
     }
 
     private fun createProgram(vertSrc: String, fragSrc: String): Int {
@@ -1042,7 +1064,7 @@ void main() {
 """
 
 private const val WORLD_FRAG = """#version 300 es
-precision highp float;
+precision mediump float;
 
 in vec3 vWorldPos;
 in vec3 vNormal;
@@ -1099,7 +1121,7 @@ void main() {
 """
 
 private const val BLIT_FRAG = """#version 300 es
-precision highp float;
+precision mediump float;
 in vec2 vUv;
 uniform sampler2D uBlitTex;
 uniform vec3 uFlashColor;

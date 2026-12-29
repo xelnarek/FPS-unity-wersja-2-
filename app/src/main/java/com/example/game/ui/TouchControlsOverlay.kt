@@ -31,6 +31,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -47,6 +48,7 @@ import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.changedToDown
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -103,6 +105,14 @@ fun TouchControlsOverlay(
         label = "joystick_alpha"
     )
 
+    DisposableEffect(input) {
+        onDispose {
+            input.setTouchMove(0f, 0f)
+            input.setTouchFire(false)
+            input.setTouchHoming(false)
+        }
+    }
+
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
@@ -114,6 +124,7 @@ fun TouchControlsOverlay(
         val subSize = (56f * effectiveScale).dp.coerceIn(48.dp, 74.dp)
         val chipSize = 48.dp
         val gap = if (compactScreen) 10.dp else 14.dp
+        val joyMaxRadiusPx = with(LocalDensity.current) { 46.dp.toPx() * effectiveScale }
 
         // Movement Drag Zone (left half normally, right half for Left-Handed preset)
         Box(
@@ -121,9 +132,9 @@ fun TouchControlsOverlay(
                 .fillMaxHeight()
                 .fillMaxWidth(0.46f)
                 .align(if (isLefty) Alignment.CenterEnd else Alignment.CenterStart)
-                .pointerInput(isLefty) {
+                .pointerInput(isLefty, joyMaxRadiusPx) {
                     var activeId: PointerId? = null
-                    val maxRadius = 115f
+                    val maxRadius = joyMaxRadiusPx.coerceAtLeast(36f)
                     awaitPointerEventScope {
                         while (true) {
                             val event = awaitPointerEvent()
@@ -386,6 +397,9 @@ private fun TouchHoldButton(
         animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessHigh),
         label = "touch_hold_scale"
     )
+    DisposableEffect(Unit) {
+        onDispose { onStateChange(false) }
+    }
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
@@ -460,16 +474,22 @@ private fun TouchTapChip(
             .background(if (pressed) accent.copy(alpha = 0.25f) else ObsidianSurface.copy(alpha = 0.58f))
             .border(1.dp, accent.copy(alpha = if (pressed) 0.95f else 0.68f), RoundedCornerShape(4.dp))
             .pointerInput(Unit) {
+                var activeId: PointerId? = null
                 awaitPointerEventScope {
                     while (true) {
                         val event = awaitPointerEvent()
                         for (change in event.changes) {
-                            if (change.changedToDown()) {
+                            if (activeId == null && change.changedToDown()) {
+                                activeId = change.id
                                 pressed = true
                                 onTap()
                                 change.consume()
-                            } else if (change.changedToUpIgnoreConsumed() || !change.pressed) {
+                            } else if (change.id == activeId &&
+                                (change.changedToUpIgnoreConsumed() || !change.pressed)
+                            ) {
+                                activeId = null
                                 pressed = false
+                                change.consume()
                             }
                         }
                     }
@@ -510,16 +530,22 @@ private fun TouchQuickSwapChip(
             .background(if (pressed) accent.copy(alpha = 0.28f) else ObsidianSurface.copy(alpha = 0.68f))
             .border(1.dp, accent.copy(alpha = if (pressed) 1f else 0.85f), RoundedCornerShape(4.dp))
             .pointerInput(Unit) {
+                var activeId: PointerId? = null
                 awaitPointerEventScope {
                     while (true) {
                         val event = awaitPointerEvent()
                         for (change in event.changes) {
-                            if (change.changedToDown()) {
+                            if (activeId == null && change.changedToDown()) {
+                                activeId = change.id
                                 pressed = true
                                 onTap()
                                 change.consume()
-                            } else if (change.changedToUpIgnoreConsumed() || !change.pressed) {
+                            } else if (change.id == activeId &&
+                                (change.changedToUpIgnoreConsumed() || !change.pressed)
+                            ) {
+                                activeId = null
                                 pressed = false
+                                change.consume()
                             }
                         }
                     }

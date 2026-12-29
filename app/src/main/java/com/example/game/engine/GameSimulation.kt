@@ -265,6 +265,9 @@ class GameSimulation(
     @Volatile var latestHud = HudSnapshot()
         private set
     private var hudEmitTimer = 0f
+    private var lastTitleEmittedBest = -1.0
+    private var lastTitleEmittedSkin: WeaponSkin? = null
+    private var lastTitleEmittedPhase: GamePhase? = null
 
     fun startNewRun() {
         resetWorld()
@@ -421,7 +424,15 @@ class GameSimulation(
                 if (frameInput.fireJustPressed || frameInput.jumpRequested) {
                     startNewRun()
                 }
-                emitHudThrottled(realDt)
+                if (lastTitleEmittedPhase != GamePhase.TITLE ||
+                    lastTitleEmittedBest != bestTimeSeconds ||
+                    lastTitleEmittedSkin != activeSkin
+                ) {
+                    lastTitleEmittedPhase = GamePhase.TITLE
+                    lastTitleEmittedBest = bestTimeSeconds
+                    lastTitleEmittedSkin = activeSkin
+                    emitHud()
+                }
                 return
             }
             GamePhase.PAUSED -> {
@@ -2848,6 +2859,7 @@ class GameSimulation(
     }
 
     private fun emitHud() {
+        lastTitleEmittedPhase = phase
         // Track highest-priority active worm (Gigapede > largest Centipede) for compact HUD HP bar
         var trackedWorm: CentipedeEntity? = null
         var bestScore = -1

@@ -103,7 +103,7 @@ class ProceduralAudioEngine {
         if (running) return
         running = true
         audioThread = Thread({ mixLoop() }, "InfernalAudioThread").apply {
-            priority = Thread.MAX_PRIORITY
+            priority = (Thread.NORM_PRIORITY + 1).coerceAtMost(Thread.MAX_PRIORITY)
             isDaemon = true
             start()
         }
@@ -349,6 +349,16 @@ class ProceduralAudioEngine {
     }
 
     private fun mixLoop() {
+        // Yield briefly so Activity + GLSurfaceView complete initial SurfaceSyncGroup before AudioTrack IPC
+        try {
+            Thread.sleep(160L)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            running = false
+            return
+        }
+        if (!running) return
+
         val minBuf = AudioTrack.getMinBufferSize(
             SAMPLE_RATE,
             AudioFormat.CHANNEL_OUT_STEREO,
@@ -389,6 +399,15 @@ class ProceduralAudioEngine {
         while (running) {
             val sfxGain = if (isMuted || paused) 0f else sfxVolume
             val ambGain = if (isMuted || paused) 0f else ambientVolume
+            if (sfxGain <= 0.001f && ambGain <= 0.001f) {
+                java.util.Arrays.fill(pcm, 0.toShort())
+                try {
+                    track.write(pcm, 0, pcm.size)
+                } catch (_: Exception) {
+                    break
+                }
+                continue
+            }
             val localSkullG = skullLoopGain * 0.14f
             val localSquidG = squidLoopGain * 0.18f
             val localCentG = centipedeLoopGain * 0.20f

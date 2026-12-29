@@ -80,6 +80,7 @@ class WeaponPreviewRenderer : GLSurfaceView.Renderer {
     }
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
+        release()
         GLES30.glEnable(GLES30.GL_DEPTH_TEST)
         GLES30.glEnable(GLES30.GL_CULL_FACE)
         GLES30.glClearColor(0.03f, 0.024f, 0.035f, 1.0f)
@@ -447,7 +448,7 @@ void main() {
 """
 
 private const val PREVIEW_FRAG = """#version 300 es
-precision highp float;
+precision mediump float;
 
 in vec3 vNormal;
 in vec2 vUv;

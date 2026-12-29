@@ -333,6 +333,5 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     override fun onCleared() {
         super.onCleared()
         audio.stop()
-        renderer.release()
     }
 }

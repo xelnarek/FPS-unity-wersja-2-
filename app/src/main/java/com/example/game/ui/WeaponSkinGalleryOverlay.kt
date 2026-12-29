@@ -2,6 +2,7 @@ package com.example.game.ui
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.PixelFormat
 import android.opengl.GLSurfaceView
 import android.view.MotionEvent
 import androidx.activity.compose.BackHandler
@@ -64,6 +65,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
 import com.example.game.data.GameSettings
 import com.example.game.engine.RetroPalettePreset
@@ -174,10 +178,22 @@ fun WeaponSkinGalleryOverlay(
         }
     }
 
+    val lifecycleOwner = LocalLifecycleOwner.current
     var surfaceRef by remember { mutableStateOf<WeaponPreviewGlSurfaceView?>(null) }
-    DisposableEffect(Unit) {
+    DisposableEffect(lifecycleOwner, surfaceRef) {
+        val glView = surfaceRef
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> glView?.onResume()
+                Lifecycle.Event.ON_PAUSE -> glView?.onPause()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
-            surfaceRef?.queueEvent { renderer.release() }
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            glView?.onPause()
+            glView?.queueEvent { renderer.release() }
         }
     }
 
@@ -882,6 +898,8 @@ private class WeaponPreviewGlSurfaceView(
 
     init {
         setEGLContextClientVersion(3)
+        holder.setFormat(PixelFormat.OPAQUE)
+        setEGLConfigChooser(8, 8, 8, 8, 16, 0)
         setZOrderMediaOverlay(true)
         preserveEGLContextOnPause = true
         setRenderer(previewRenderer)

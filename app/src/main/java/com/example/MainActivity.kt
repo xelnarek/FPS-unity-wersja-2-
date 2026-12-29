@@ -10,7 +10,6 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
-import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.example.game.data.GamePhase
@@ -25,15 +24,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        applyImmersiveFullscreen()
-
-        viewModel.onPhaseUpdate = { phase ->
-            runOnUiThread {
-                if (phase == GamePhase.DEAD || phase == GamePhase.PAUSED) {
-                    releasePointerCaptureIfActive()
-                }
-            }
-        }
+        hideSystemBars()
 
         setContent {
             InfernalWaveTheme {
@@ -44,12 +35,20 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+
+        viewModel.onPhaseUpdate = { phase ->
+            runOnUiThread {
+                if (phase == GamePhase.DEAD || phase == GamePhase.PAUSED) {
+                    releasePointerCaptureIfActive()
+                }
+            }
+        }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
-            applyImmersiveFullscreen()
+            hideSystemBars()
         } else {
             releasePointerCaptureIfActive()
             viewModel.input.clearHeldStates()
@@ -64,7 +63,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        applyImmersiveFullscreen()
         viewModel.onHostResume()
     }
 
@@ -124,8 +122,7 @@ class MainActivity : ComponentActivity() {
         return super.dispatchGenericMotionEvent(ev)
     }
 
-    private fun applyImmersiveFullscreen() {
-        WindowCompat.setDecorFitsSystemWindows(window, false)
+    private fun hideSystemBars() {
         val controller = WindowInsetsControllerCompat(window, window.decorView)
         controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         controller.hide(WindowInsetsCompat.Type.systemBars())
