@@ -66,12 +66,65 @@ data class DeathBreakdown(
     val cultistKills: Int = 0,
     val abominationKills: Int = 0,
     val tendrilKills: Int = 0,
+    val kamikazeKills: Int = 0,
+    val knightKills: Int = 0,
+    val leaperKills: Int = 0,
+    val necroKills: Int = 0,
+    val bossKills: Int = 0,
     val gemsCollected: Int = 0,
     val waveReached: Int = 1,
     val peakTier: Int = 1,
     val perksTaken: Int = 0,
-    val bestCombo: Int = 0
+    val bestCombo: Int = 0,
+    val runScore: Int = 0,
+    val runRank: RunRank = RunRank.D
 )
+
+enum class RunRank(val code: String, val title: String, val minScore: Int) {
+    D("D", "Nowicjusz Otchłani", 0),
+    C("C", "Adept Żaru", 450),
+    B("B", "Łowca Czaszek", 1100),
+    A("A", "Pogromca Fali", 2200),
+    S("S", "Kat Piekieł", 3800),
+    S_PLUS("S+", "Nieśmiertelna Legenda", 6200);
+
+    companion object {
+        fun fromScore(score: Int): RunRank = when {
+            score >= S_PLUS.minScore -> S_PLUS
+            score >= S.minScore -> S
+            score >= A.minScore -> A
+            score >= B.minScore -> B
+            score >= C.minScore -> C
+            else -> D
+        }
+
+        fun nextTargetFor(score: Int): RunRank? = when {
+            score < C.minScore -> C
+            score < B.minScore -> B
+            score < A.minScore -> A
+            score < S.minScore -> S
+            score < S_PLUS.minScore -> S_PLUS
+            else -> null
+        }
+    }
+}
+
+fun computeRunScore(
+    elapsedSeconds: Double,
+    wave: Int,
+    kills: Int,
+    bestCombo: Int,
+    bossesDefeated: Int,
+    peakTier: Int
+): Int {
+    val timePts = (elapsedSeconds * 18.0).toInt()
+    val killPts = kills * 14
+    val wavePts = (wave - 1).coerceAtLeast(0) * 140
+    val comboPts = bestCombo * 25
+    val bossPts = bossesDefeated * 500
+    val tierPts = (peakTier - 1).coerceAtLeast(0) * 150
+    return (timePts + killPts + wavePts + comboPts + bossPts + tierPts).coerceAtLeast(0)
+}
 
 enum class MedalTier(val label: String, val thresholdSeconds: Double) {
     NONE("BRAK", 0.0),
@@ -103,10 +156,14 @@ data class RunRecord(
     val timeSeconds: Double,
     val kills: Int,
     val bestCombo: Int,
-    val wave: Int
+    val wave: Int,
+    val score: Int = computeRunScore(timeSeconds, wave, kills, bestCombo, bossesDefeated = 0, peakTier = 1),
+    val bossesDefeated: Int = 0
 ) {
     val medal: MedalTier
         get() = MedalTier.fromSeconds(timeSeconds)
+    val rank: RunRank
+        get() = RunRank.fromScore(score)
 }
 
 data class GameSettings(
@@ -124,6 +181,7 @@ data class GameSettings(
     val unlockedSkins: Set<String> = setOf("EMBER"),
     val weaponStyles: Map<WeaponStyleSlot, WeaponSlotStyle> = defaultWeaponStyles(),
     val bestComboRecord: Int = 0,
+    val bestScoreRecord: Int = 0,
     val topRuns: List<RunRecord> = emptyList(),
     val touchPreset: TouchLayoutPreset = TouchLayoutPreset.STANDARD,
     val touchScale: Float = 1.0f,
@@ -170,6 +228,17 @@ data class HudSnapshot(
     val wormSegmentsLeft: Int = 0,
     val wormIsGigapede: Boolean = false,
     val wormEnraged: Boolean = false,
+    val bossActive: Boolean = false,
+    val bossName: String = "",
+    val bossSubtitle: String = "",
+    val bossPhase: Int = 1,
+    val bossHpRatio: Float = 0f,
+    val bossAccentR: Float = 1f,
+    val bossAccentG: Float = 0.36f,
+    val bossAccentB: Float = 0.08f,
+    val bossSlamWarning: Boolean = false,
+    val runScore: Int = 0,
+    val runRank: RunRank = RunRank.D,
     val comboCount: Int = 0,
     val comboTimerRatio: Float = 0f,
     val bestCombo: Int = 0,
@@ -201,6 +270,7 @@ class SettingsRepository(private val context: Context) {
         val UNLOCKED_SKINS = stringPreferencesKey("unlocked_weapon_skins")
         val WEAPON_STYLES = stringPreferencesKey("weapon_styles_v1")
         val BEST_COMBO = intPreferencesKey("best_combo_record")
+        val BEST_SCORE = intPreferencesKey("best_score_record")
         val TOP_RUNS = stringPreferencesKey("top_runs_v1")
         val TOUCH_PRESET = stringPreferencesKey("touch_layout_preset")
         val TOUCH_SCALE = floatPreferencesKey("touch_scale")
@@ -248,6 +318,7 @@ class SettingsRepository(private val context: Context) {
             unlockedSkins = unlockedSet,
             weaponStyles = decodeWeaponStyles(this[Keys.WEAPON_STYLES]),
             bestComboRecord = this[Keys.BEST_COMBO] ?: 0,
+            bestScoreRecord = this[Keys.BEST_SCORE] ?: 0,
             topRuns = decodeTopRuns(this[Keys.TOP_RUNS]),
             touchPreset = preset,
             touchScale = (this[Keys.TOUCH_SCALE] ?: 1.0f).coerceIn(0.75f, 1.35f),
@@ -265,13 +336,16 @@ class SettingsRepository(private val context: Context) {
             val kills = parts[1].toIntOrNull() ?: 0
             val combo = parts[2].toIntOrNull() ?: 0
             val wave = parts[3].toIntOrNull() ?: 1
-            RunRecord(time, kills, combo, wave)
-        }.sortedByDescending { it.timeSeconds }.take(5)
+            val bosses = parts.getOrNull(5)?.toIntOrNull() ?: 0
+            val score = parts.getOrNull(4)?.toIntOrNull()
+                ?: computeRunScore(time, wave, kills, combo, bosses, peakTier = 1)
+            RunRecord(time, kills, combo, wave, score, bosses)
+        }.sortedByDescending { it.score }.take(5)
     }
 
     private fun encodeTopRuns(runs: List<RunRecord>): String {
         return runs.take(5).joinToString(";") {
-            "${it.timeSeconds}|${it.kills}|${it.bestCombo}|${it.wave}"
+            "${it.timeSeconds}|${it.kills}|${it.bestCombo}|${it.wave}|${it.score}|${it.bossesDefeated}"
         }
     }
 
@@ -279,11 +353,15 @@ class SettingsRepository(private val context: Context) {
         var updated: List<RunRecord> = emptyList()
         context.infernalDataStore.edit { prefs ->
             val current = decodeTopRuns(prefs[Keys.TOP_RUNS])
-            updated = (current + record).sortedByDescending { it.timeSeconds }.take(5)
+            updated = (current + record).sortedByDescending { it.score }.take(5)
             prefs[Keys.TOP_RUNS] = encodeTopRuns(updated)
             val bestTime = prefs[Keys.BEST_TIME] ?: 0.0
             if (record.timeSeconds > bestTime) {
                 prefs[Keys.BEST_TIME] = record.timeSeconds
+            }
+            val bestScore = prefs[Keys.BEST_SCORE] ?: 0
+            if (record.score > bestScore) {
+                prefs[Keys.BEST_SCORE] = record.score
             }
         }
         return updated
@@ -335,6 +413,7 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.UNLOCKED_SKINS] = next.unlockedSkins.ifEmpty { setOf("EMBER") }.joinToString(",")
             prefs[Keys.WEAPON_STYLES] = encodeWeaponStyles(next.weaponStyles)
             prefs[Keys.BEST_COMBO] = next.bestComboRecord
+            prefs[Keys.BEST_SCORE] = next.bestScoreRecord
             prefs[Keys.TOP_RUNS] = encodeTopRuns(next.topRuns)
             prefs[Keys.TOUCH_PRESET] = next.touchPreset.name
             prefs[Keys.TOUCH_SCALE] = next.touchScale.coerceIn(0.75f, 1.35f)

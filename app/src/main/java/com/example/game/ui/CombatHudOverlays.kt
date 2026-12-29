@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -44,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.game.data.RunRank
 import com.example.game.data.ThreatMarker
 import com.example.ui.theme.AbyssBlack
 import com.example.ui.theme.AshBone
@@ -357,8 +359,9 @@ fun IncomingAlertBanner(
 ) {
     if (text.isEmpty() || pulse <= 0.05f) return
     val isEye = text.contains("OKO", ignoreCase = true)
-    val isBoss = isEye || text.contains("GIGAPED", ignoreCase = true) || text.contains("STONOGA", ignoreCase = true)
+    val isBoss = isEye || text.contains("BOSS", ignoreCase = true) || text.contains("GIGAPED", ignoreCase = true) || text.contains("STONOGA", ignoreCase = true)
     val accent = when {
+        text.contains("BOSS", ignoreCase = true) -> BloodGem
         isEye -> HomingViolet
         isBoss -> InfernalGold
         else -> InfernalEmber
@@ -387,4 +390,167 @@ fun IncomingAlertBanner(
             .padding(horizontal = 10.dp, vertical = 2.dp)
             .testTag("hud_incoming_alert")
     )
+}
+
+@Composable
+fun rankColor(rank: RunRank): Color = when (rank) {
+    RunRank.D -> AshBone
+    RunRank.C -> InfernalEmber
+    RunRank.B -> MaterialTheme.colorScheme.secondary
+    RunRank.A -> BoneIvory
+    RunRank.S -> InfernalGold
+    RunRank.S_PLUS -> HomingViolet
+}
+
+@Composable
+fun LiveRankHudBadge(
+    rank: RunRank,
+    score: Int,
+    modifier: Modifier = Modifier
+) {
+    val accent = rankColor(rank)
+    var popTarget by remember { mutableFloatStateOf(1f) }
+    LaunchedEffect(rank) {
+        popTarget = 1.24f
+        kotlinx.coroutines.delay(95)
+        popTarget = 1.0f
+    }
+    val popScale by animateFloatAsState(
+        targetValue = popTarget,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow),
+        label = "live_rank_pop"
+    )
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        modifier = modifier
+            .graphicsLayer {
+                scaleX = popScale
+                scaleY = popScale
+            }
+            .background(ObsidianSurface.copy(alpha = 0.76f), RoundedCornerShape(2.dp))
+            .border(1.dp, accent.copy(alpha = 0.85f), RoundedCornerShape(2.dp))
+            .padding(horizontal = 7.dp, vertical = 3.dp)
+            .testTag("hud_live_rank_badge")
+    ) {
+        Text(
+            text = "${stringResource(R.string.hud_rank)} ${rank.code}",
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontFamily = MonoFontFamily,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold
+            ),
+            color = accent
+        )
+        Text(
+            text = "$score ${stringResource(R.string.hud_pts)}",
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontFamily = MonoFontFamily,
+                fontSize = 9.sp
+            ),
+            color = BoneIvory.copy(alpha = 0.88f)
+        )
+    }
+}
+
+@Composable
+fun BossHealthHudBar(
+    name: String,
+    subtitle: String,
+    phase: Int,
+    hpRatio: Float,
+    accentR: Float,
+    accentG: Float,
+    accentB: Float,
+    slamWarning: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val baseAccent = Color(
+        red = accentR.coerceIn(0f, 1f),
+        green = accentG.coerceIn(0f, 1f),
+        blue = accentB.coerceIn(0f, 1f),
+        alpha = 1f
+    )
+    val phaseBorder by animateColorAsState(
+        targetValue = if (phase >= 2) BloodGem else baseAccent,
+        animationSpec = tween(durationMillis = 180),
+        label = "boss_border_color"
+    )
+    val animatedHp by animateFloatAsState(
+        targetValue = hpRatio.coerceIn(0f, 1f),
+        animationSpec = tween(durationMillis = 100),
+        label = "boss_hp_fill"
+    )
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = modifier
+            .widthIn(min = 212.dp, max = 300.dp)
+            .background(AbyssBlack.copy(alpha = 0.82f), RoundedCornerShape(3.dp))
+            .border(if (phase >= 2) 2.dp else 1.dp, phaseBorder.copy(alpha = 0.92f), RoundedCornerShape(3.dp))
+            .padding(horizontal = 10.dp, vertical = 4.dp)
+            .testTag("hud_boss_hp_bar")
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                text = name,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontFamily = MonoFontFamily,
+                    fontSize = 10.sp,
+                    letterSpacing = 1.4.sp,
+                    fontWeight = FontWeight.Bold
+                ),
+                color = baseAccent
+            )
+            Text(
+                text = stringResource(if (phase >= 2) R.string.boss_phase_2 else R.string.boss_phase_1),
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontFamily = MonoFontFamily,
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold
+                ),
+                color = if (phase >= 2) BloodGem else BoneIvory.copy(alpha = 0.85f)
+            )
+        }
+        Text(
+            text = subtitle,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontFamily = MonoFontFamily,
+                fontSize = 8.sp
+            ),
+            color = AshBone,
+            modifier = Modifier.align(Alignment.Start)
+        )
+        Spacer(Modifier.height(3.dp))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(7.dp)
+                .background(ObsidianSurface.copy(alpha = 0.95f), RoundedCornerShape(1.dp))
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(animatedHp)
+                    .height(7.dp)
+                    .background(if (phase >= 2) BloodGem else baseAccent, RoundedCornerShape(1.dp))
+            )
+        }
+        if (slamWarning) {
+            Spacer(Modifier.height(3.dp))
+            Text(
+                text = stringResource(R.string.boss_slam_warn),
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontFamily = MonoFontFamily,
+                    fontSize = 9.sp,
+                    letterSpacing = 1.4.sp,
+                    fontWeight = FontWeight.Bold
+                ),
+                color = BloodGem,
+                modifier = Modifier.testTag("hud_boss_slam_warning")
+            )
+        }
+    }
 }

@@ -121,4 +121,15 @@
     <string name="skin_desc_verdant">Pokonaj Pradawne Oko z otchłani.</string>
     <string name="skin_desc_solaris">Zniszcz każdy segment kolosalnego Gigapeda.</string>
     <string name="skin_label_default">DOMYŚLNA</string>
+    <string name="hud_rank">RANGA</string>
+    <string name="hud_pts">PKT</string>
+    <string name="boss_phase_1">FAZA I</string>
+    <string name="boss_phase_2">FAZA II · SZAŁ</string>
+    <string name="boss_slam_warn">UDERZENIE BOSSA!</string>
+    <string name="death_enemy_kamikaze">KAMIKADZE</string>
+    <string name="death_enemy_knight">RYCERZ</string>
+    <string name="death_enemy_leaper">SKOCZEK</string>
+    <string name="death_enemy_necro">KAPŁAN</string>
+    <string name="death_enemy_boss">BOSSOWIE</string>
+    <string name="title_best_rank">NAJLEPSZA RANGA</string>
 </resources>

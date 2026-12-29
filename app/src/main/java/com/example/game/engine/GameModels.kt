@@ -25,8 +25,13 @@ object GameConstants {
     const val MAX_CULTISTS = 12
     const val MAX_ABOMINATIONS = 4
     const val MAX_TENDRILS = 10
-    const val MAX_ENEMY_BOLTS = 48
+    const val MAX_ENEMY_BOLTS = 56
     const val MAX_POWERUPS = 10
+    const val MAX_KAMIKAZE = 14
+    const val MAX_KNIGHTS = 8
+    const val MAX_LEAPERS = 12
+    const val MAX_NECROS = 6
+    const val MAX_BOSSES = 2
 
     // Exact 4-tier progression thresholds
     const val TIER2_GEMS = 10
@@ -98,7 +103,12 @@ enum class DeathCause(val displayName: String) {
     CULTIST("AKOLITA OTCHŁANI"),
     ABOMINATION("PRADAWNE OKO"),
     TENDRIL("MACKA OTCHŁANI"),
-    ELDRITCH_BOLT("MROCZNY POCISK")
+    ELDRITCH_BOLT("MROCZNY POCISK"),
+    KAMIKAZE("WYBUCHOWY KAMIKADZE"),
+    ABYSS_KNIGHT("RYCERZ OTCHŁANI"),
+    SHADOW_LEAPER("CIEŃ-SKOCZEK"),
+    NECRO_PRIEST("NEKRO-KAPŁAN"),
+    ARENA_BOSS("BOSS ARENY")
 }
 
 class AmbientEmberEntity {
@@ -222,7 +232,24 @@ enum class EnemyKind {
     SPIDER_EGG,
     CULTIST,
     ABOMINATION,
-    TENDRIL
+    TENDRIL,
+    KAMIKAZE,
+    ABYSS_KNIGHT,
+    SHADOW_LEAPER,
+    NECRO_PRIEST,
+    ARENA_BOSS
+}
+
+enum class BossArchetype(
+    val displayName: String,
+    val subtitle: String,
+    val r: Float,
+    val g: Float,
+    val b: Float
+) {
+    EMBER_OVERLORD("WŁADCA ŻARU", "Płomienna Furia", 1.00f, 0.36f, 0.08f),
+    ABYSS_COLOSSUS("KOLOS OTCHŁANI", "Pancerny Tytan", 0.92f, 0.14f, 0.28f),
+    SWARM_ARCHLICH("ARCYLISZ ROJU", "Wskrzesiciel Ciemności", 0.66f, 0.26f, 1.00f)
 }
 
 open class EnemyBase {
@@ -302,4 +329,53 @@ class SpiderEggEntity : EnemyBase() {
     var hatchTimer = 5.2f
     var pulsePhase = 0f
     var storedGems = 1
+}
+
+class KamikazeEntity : EnemyBase() {
+    var bobPhase = 0f
+    var priming = false
+    var fuseTimer = 0f
+    var fuseDuration = 0.72f
+    var blastRadius = 4.6f
+}
+
+class KnightEntity : EnemyBase() {
+    var backCrystalWorld = Vec3()
+    var backCrystalRadius = 0.74f
+    var stepPhase = 0f
+    var shieldFlash = 0f
+    var chargeCooldown = 3.2f
+}
+
+class LeaperEntity : EnemyBase() {
+    var coilTimer = 0f
+    var pouncing = false
+    var pounceCooldown = 1.6f
+    var targetX = 0f
+    var targetZ = 0f
+}
+
+class NecroEntity : EnemyBase() {
+    var orbitAngle = 0f
+    var orbitRadius = 15.2f
+    var summonTimer = 3.6f
+    var boltTimer = 2.8f
+    var wardPulse = 0f
+    var auraRadius = 6.8f
+    var bobPhase = 0f
+}
+
+class ArenaBossEntity : EnemyBase() {
+    var archetype = BossArchetype.EMBER_OVERLORD
+    var phase = 1
+    var attackTimer = 2.2f
+    var specialTimer = 5.4f
+    var slamPriming = false
+    var slamTimer = 0f
+    var slamX = 0f
+    var slamZ = 0f
+    var slamRadius = 6.2f
+    var spinAngle = 0f
+    var orbitAngle = 0f
+    var eyePulse = 0f
 }

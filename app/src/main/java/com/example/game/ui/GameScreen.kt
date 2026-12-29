@@ -79,6 +79,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.game.data.GamePhase
 import com.example.game.data.MedalTier
+import com.example.game.data.RunRank
 import com.example.game.data.RunRecord
 import com.example.game.data.TouchVisibilityMode
 import com.example.game.engine.InputController
@@ -273,11 +274,11 @@ private fun GameHudAndOverlays(
                     }
                 }
 
-                // Weapon badge (tappable to cycle) + active Power-Up timers
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(top = 4.dp)
+                // Weapon badge (tappable to cycle) + quick swap + Live Rank + Power-Up timers
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+                    modifier = Modifier.padding(top = 4.dp, start = 8.dp, end = 8.dp)
                 ) {
                     Box(
                         contentAlignment = Alignment.Center,
@@ -335,6 +336,10 @@ private fun GameHudAndOverlays(
                             color = swapAccent
                         )
                     }
+                    LiveRankHudBadge(
+                        rank = hud.runRank,
+                        score = hud.runScore
+                    )
                     if (hud.overdriveRemaining > 0.05f) {
                         Text(
                             text = "${stringResource(R.string.hud_overdrive)} ${String.format(Locale.US, "%.1fs", hud.overdriveRemaining)}",
@@ -357,6 +362,21 @@ private fun GameHudAndOverlays(
                                 .testTag("hud_timerift_badge")
                         )
                     }
+                }
+
+                // Multi-phase Cyclical Arena Boss HP Bar
+                if (hud.bossActive) {
+                    BossHealthHudBar(
+                        name = hud.bossName,
+                        subtitle = hud.bossSubtitle,
+                        phase = hud.bossPhase,
+                        hpRatio = hud.bossHpRatio,
+                        accentR = hud.bossAccentR,
+                        accentG = hud.bossAccentG,
+                        accentB = hud.bossAccentB,
+                        slamWarning = hud.bossSlamWarning,
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
                 }
 
                 // Active Centipede / Gigapede boss HP bar
@@ -653,6 +673,12 @@ private fun GameHudAndOverlays(
                     Spacer(Modifier.height(14.dp))
                     if (settings.bestTimeSeconds > 0.0) {
                         val bestMedal = MedalTier.fromSeconds(settings.bestTimeSeconds)
+                        val bestScore = maxOf(
+                            settings.bestScoreRecord,
+                            settings.topRuns.maxOfOrNull { it.score } ?: 0
+                        )
+                        val bestRank = RunRank.fromScore(bestScore)
+                        val bestRankAccent = rankColor(bestRank)
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
@@ -664,6 +690,22 @@ private fun GameHudAndOverlays(
                             )
                             if (bestMedal != MedalTier.NONE) {
                                 MedalBadge(tier = bestMedal, tag = "title_best_medal")
+                            }
+                            if (bestScore > 0) {
+                                Text(
+                                    text = "${stringResource(R.string.hud_rank)} ${bestRank.code} · $bestScore ${stringResource(R.string.hud_pts)}",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = MonoFontFamily,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    color = bestRankAccent,
+                                    modifier = Modifier
+                                        .background(bestRankAccent.copy(alpha = 0.14f), RoundedCornerShape(2.dp))
+                                        .border(1.dp, bestRankAccent.copy(alpha = 0.78f), RoundedCornerShape(2.dp))
+                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                        .testTag("title_best_rank")
+                                )
                             }
                         }
                         Spacer(Modifier.height(10.dp))
@@ -843,6 +885,65 @@ private fun GameHudAndOverlays(
                         }
                     }
 
+                    // Final Run Rank & Score Showcase
+                    val rankAccent = rankColor(db.runRank)
+                    val nextRank = RunRank.nextTargetFor(db.runScore)
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .background(ObsidianElevated.copy(alpha = 0.90f), RoundedCornerShape(4.dp))
+                            .border(1.5.dp, rankAccent.copy(alpha = 0.85f), RoundedCornerShape(4.dp))
+                            .padding(horizontal = 14.dp, vertical = 6.dp)
+                            .testTag("death_rank_card")
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(38.dp)
+                                .background(rankAccent.copy(alpha = 0.16f), RoundedCornerShape(3.dp))
+                                .border(1.dp, rankAccent, RoundedCornerShape(3.dp))
+                        ) {
+                            Text(
+                                text = db.runRank.code,
+                                style = MaterialTheme.typography.titleLarge.copy(
+                                    fontFamily = MonoFontFamily,
+                                    fontSize = 20.sp,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = rankAccent,
+                                modifier = Modifier.testTag("death_rank_code")
+                            )
+                        }
+                        Column {
+                            Text(
+                                text = db.runRank.title.uppercase(),
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontFamily = MonoFontFamily,
+                                    letterSpacing = 1.4.sp,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = rankAccent
+                            )
+                            Text(
+                                text = buildString {
+                                    append("${db.runScore} ${stringResource(R.string.hud_pts)}")
+                                    if (nextRank != null) {
+                                        val needed = (nextRank.minScore - db.runScore).coerceAtLeast(0)
+                                        append("  ·  ${nextRank.code} (-$needed)")
+                                    }
+                                },
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = MonoFontFamily,
+                                    fontSize = 10.sp
+                                ),
+                                color = BoneIvory.copy(alpha = 0.9f),
+                                modifier = Modifier.testTag("death_rank_score")
+                            )
+                        }
+                    }
+
                     Spacer(Modifier.height(10.dp))
                     // Primary run stats strip
                     Row(
@@ -871,10 +972,20 @@ private fun GameHudAndOverlays(
                     val cl = stringResource(R.string.death_enemy_cultist)
                     val ab = stringResource(R.string.death_enemy_abomination)
                     val td = stringResource(R.string.death_enemy_tendril)
+                    val km = stringResource(R.string.death_enemy_kamikaze)
+                    val kn = stringResource(R.string.death_enemy_knight)
+                    val lp = stringResource(R.string.death_enemy_leaper)
+                    val nc = stringResource(R.string.death_enemy_necro)
+                    val bs = stringResource(R.string.death_enemy_boss)
                     val mc = stringResource(R.string.death_max_combo)
                     val breakdownItems = buildList {
+                        if (db.bossKills > 0) add(bs to db.bossKills)
                         if (db.skull1Kills > 0) add(s1 to db.skull1Kills)
                         if (db.skull2Kills > 0) add(s2 to db.skull2Kills)
+                        if (db.kamikazeKills > 0) add(km to db.kamikazeKills)
+                        if (db.knightKills > 0) add(kn to db.knightKills)
+                        if (db.leaperKills > 0) add(lp to db.leaperKills)
+                        if (db.necroKills > 0) add(nc to db.necroKills)
                         if (db.squidKills > 0) add(sq to db.squidKills)
                         if (db.centipedeKills > 0) add(cp to db.centipedeKills)
                         if (db.gigapedeKills > 0) add(gp to db.gigapedeKills)
@@ -1108,6 +1219,7 @@ private fun TopRunsStrip(
         runs.take(5).forEachIndexed { idx, run ->
             val isCurrent = highlightTime != null && kotlin.math.abs(run.timeSeconds - highlightTime) < 0.0005
             val tierColor = medalColor(run.medal)
+            val rColor = rankColor(run.rank)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1125,6 +1237,15 @@ private fun TopRunsStrip(
                     color = if (isCurrent) InfernalGold else AshBone
                 )
                 Text(
+                    text = run.rank.code,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = MonoFontFamily,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold
+                    ),
+                    color = rColor
+                )
+                Text(
                     text = formatTime(run.timeSeconds),
                     style = MaterialTheme.typography.labelSmall.copy(
                         fontFamily = MonoFontFamily,
@@ -1134,7 +1255,7 @@ private fun TopRunsStrip(
                     color = if (isCurrent) InfernalGold else BoneIvory
                 )
                 Text(
-                    text = "F${run.wave} · ${run.kills}Z",
+                    text = "F${run.wave} · ${run.kills}Z · ${run.score}P",
                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily, fontSize = 9.sp),
                     color = AshBone
                 )

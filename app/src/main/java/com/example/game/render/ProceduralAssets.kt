@@ -61,7 +61,7 @@ class GlMesh(vertices: FloatArray) {
     }
 }
 
-private class MeshBuilder {
+internal class MeshBuilder {
     private val data = ArrayList<Float>(1024)
 
     fun tri(
@@ -159,6 +159,13 @@ class ProceduralAssets {
     val tendrilMesh: GlMesh
     val lanceMesh: GlMesh
     val scytheMesh: GlMesh
+    val kamikazeMesh: GlMesh
+    val knightBodyMesh: GlMesh
+    val knightShieldMesh: GlMesh
+    val leaperMesh: GlMesh
+    val necroMesh: GlMesh
+    val bossBodyMesh: GlMesh
+    val bossCrownMesh: GlMesh
 
     val stoneTextureId: Int
     val boneTextureId: Int
@@ -192,6 +199,13 @@ class ProceduralAssets {
         tendrilMesh = buildTendril()
         lanceMesh = buildVoidLance()
         scytheMesh = buildReaperScythe()
+        kamikazeMesh = buildKamikazeMesh()
+        knightBodyMesh = buildKnightBodyMesh()
+        knightShieldMesh = buildKnightShieldMesh()
+        leaperMesh = buildLeaperMesh()
+        necroMesh = buildNecroMesh()
+        bossBodyMesh = buildBossBodyMesh()
+        bossCrownMesh = buildBossCrownMesh()
 
         stoneTextureId = createStoneTexture()
         boneTextureId = createBoneTexture()
@@ -226,6 +240,13 @@ class ProceduralAssets {
         tendrilMesh.release()
         lanceMesh.release()
         scytheMesh.release()
+        kamikazeMesh.release()
+        knightBodyMesh.release()
+        knightShieldMesh.release()
+        leaperMesh.release()
+        necroMesh.release()
+        bossBodyMesh.release()
+        bossCrownMesh.release()
         GLES30.glDeleteTextures(3, intArrayOf(stoneTextureId, boneTextureId, whiteTextureId), 0)
     }
 

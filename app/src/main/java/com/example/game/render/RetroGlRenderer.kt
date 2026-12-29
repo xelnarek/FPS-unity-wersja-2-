@@ -262,6 +262,15 @@ class RetroGlRenderer(
             if (!sq.active || lightCount >= MAX_LIGHTS) continue
             addLight(sq.crystalWorld.x, sq.crystalWorld.y, sq.crystalWorld.z, 13.5f, 1.0f, 0.18f, 0.12f, 2.3f)
         }
+        for (b in simulation.bosses) {
+            if (!b.active || lightCount >= MAX_LIGHTS) continue
+            val p = 1.0f + sin(b.eyePulse) * (if (b.phase >= 2) 0.45f else 0.25f)
+            val mult = if (b.phase >= 2) 3.8f else 2.7f
+            addLight(b.pos.x, b.pos.y, b.pos.z, 22f, b.archetype.r, b.archetype.g, b.archetype.b, mult * p)
+            if (b.slamPriming && lightCount < MAX_LIGHTS) {
+                addLight(b.slamX, 0.9f, b.slamZ, 12.5f, 1.0f, 0.16f, 0.16f, 2.8f)
+            }
+        }
         for (ab in simulation.abominations) {
             if (!ab.active || lightCount >= MAX_LIGHTS) continue
             val p = 1.0f + sin(ab.eyePulse) * (if (ab.enraged) 0.42f else 0.25f)
@@ -270,6 +279,23 @@ class RetroGlRenderer(
             } else {
                 addLight(ab.pos.x, ab.pos.y, ab.pos.z, 17f, 0.88f, 0.14f, 1.0f, 2.5f * p)
             }
+        }
+        for (kn in simulation.knights) {
+            if (!kn.active || lightCount >= MAX_LIGHTS) continue
+            addLight(
+                kn.backCrystalWorld.x, kn.backCrystalWorld.y, kn.backCrystalWorld.z,
+                11.0f, 0.22f, 0.92f, 1.0f, 2.15f
+            )
+        }
+        for (k in simulation.kamikazes) {
+            if (!k.active || lightCount >= MAX_LIGHTS) continue
+            val boost = if (k.priming) 2.5f else 1.35f
+            val range = if (k.priming) 12.5f else 8.0f
+            addLight(k.pos.x, k.pos.y, k.pos.z, range, 1.0f, 0.34f, 0.08f, boost)
+        }
+        for (nc in simulation.necros) {
+            if (!nc.active || lightCount >= MAX_LIGHTS) continue
+            addLight(nc.pos.x, nc.pos.y, nc.pos.z, 13.0f, 0.36f, 1.0f, 0.72f, 2.1f)
         }
         for (c in simulation.centipedes) {
             if (!c.active || lightCount >= MAX_LIGHTS) continue
@@ -377,6 +403,11 @@ class RetroGlRenderer(
         if (!anyBossEnraged) {
             for (ab in simulation.abominations) {
                 if (ab.active && ab.enraged) { anyBossEnraged = true; break }
+            }
+        }
+        if (!anyBossEnraged) {
+            for (b in simulation.bosses) {
+                if (b.active && b.phase >= 2) { anyBossEnraged = true; break }
             }
         }
         val tSec = simulation.elapsedSeconds.toFloat()
@@ -694,6 +725,211 @@ class RetroGlRenderer(
             val f = td.hitFlash
             drawMesh(a.tendrilMesh, 0.16f, 0.06f, 0.22f, 0.55f + f, 0.12f + f, 0.98f + f)
         }
+
+        // Wybuchowy Kamikadze
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, a.whiteTextureId)
+        for (k in simulation.kamikazes) {
+            if (!k.active) continue
+            val pulse = if (k.priming) (1.0f + 0.24f * sin(k.bobPhase * 2.2f)) else 1.0f
+            val f = k.hitFlash
+            val primeGlow = if (k.priming) (0.55f + 0.45f * sin(k.bobPhase * 2.4f)) else 0f
+            Matrix.setIdentityM(modelMatrix, 0)
+            Matrix.translateM(modelMatrix, 0, k.pos.x, k.pos.y, k.pos.z)
+            Matrix.rotateM(modelMatrix, 0, Math.toDegrees(k.yaw.toDouble()).toFloat(), 0f, 1f, 0f)
+            Matrix.rotateM(modelMatrix, 0, globalTime * 95f, 0f, 0f, 1f)
+            Matrix.scaleM(modelMatrix, 0, pulse, pulse, pulse)
+            drawMesh(
+                a.kamikazeMesh,
+                0.35f, 0.10f, 0.04f,
+                1.35f + primeGlow * 0.9f + f,
+                0.34f + primeGlow * 0.35f + f * 0.7f,
+                0.08f + f * 0.5f
+            )
+        }
+
+        // Opancerzony Rycerz Otchłani (Armored front tower shield vs glowing rear weak crystal)
+        for (kn in simulation.knights) {
+            if (!kn.active) continue
+            val yawDeg = Math.toDegrees(kn.yaw.toDouble()).toFloat()
+            val f = kn.hitFlash
+            val sf = kn.shieldFlash
+
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, a.stoneTextureId)
+            Matrix.setIdentityM(modelMatrix, 0)
+            Matrix.translateM(modelMatrix, 0, kn.pos.x, kn.pos.y, kn.pos.z)
+            Matrix.rotateM(modelMatrix, 0, yawDeg, 0f, 1f, 0f)
+            drawMesh(a.knightBodyMesh, 0.48f, 0.50f, 0.58f, 0.10f + f, 0.10f + f, 0.16f + f)
+
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, a.whiteTextureId)
+            drawMesh(
+                a.knightShieldMesh,
+                0.28f, 0.44f, 0.68f,
+                0.14f + sf * 1.1f + f * 0.3f,
+                0.36f + sf * 1.2f + f * 0.3f,
+                0.72f + sf * 1.3f + f * 0.3f
+            )
+
+            // Back weak-point crystal (2.6x crit target)
+            Matrix.setIdentityM(modelMatrix, 0)
+            Matrix.translateM(modelMatrix, 0, kn.backCrystalWorld.x, kn.backCrystalWorld.y, kn.backCrystalWorld.z)
+            Matrix.rotateM(modelMatrix, 0, globalTime * 190f, 0f, 1f, 0f)
+            Matrix.scaleM(modelMatrix, 0, 0.85f, 0.85f, 0.85f)
+            drawMesh(a.squidCrystalMesh, 0.10f, 0.28f, 0.32f, 0.28f + f, 1.48f + f, 1.85f + f)
+        }
+
+        // Cień-Skoczek (Stalking / coiled shadow pouncer)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, a.whiteTextureId)
+        for (lp in simulation.leapers) {
+            if (!lp.active) continue
+            val yawDeg = Math.toDegrees(lp.yaw.toDouble()).toFloat()
+            val f = lp.hitFlash
+            val coil = lp.coilTimer > 0f
+            val sxz = if (coil) 1.24f else 1.0f
+            val sy = if (coil) 0.62f else if (lp.pouncing) 1.18f else 1.0f
+            Matrix.setIdentityM(modelMatrix, 0)
+            Matrix.translateM(modelMatrix, 0, lp.pos.x, lp.pos.y, lp.pos.z)
+            Matrix.rotateM(modelMatrix, 0, yawDeg, 0f, 1f, 0f)
+            Matrix.scaleM(modelMatrix, 0, sxz, sy, if (lp.pouncing) 1.28f else sxz)
+            drawMesh(
+                a.leaperMesh,
+                0.22f, 0.08f, 0.34f,
+                (if (coil) 1.35f else 0.72f) + f,
+                0.14f + f,
+                (if (coil || lp.pouncing) 1.55f else 0.98f) + f
+            )
+        }
+
+        // Nekro-Kapłan (Floating summoner projecting ward aura)
+        for (nc in simulation.necros) {
+            if (!nc.active) continue
+            val f = nc.hitFlash
+            val ward = 0.5f + 0.5f * sin(nc.wardPulse)
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, a.stoneTextureId)
+            Matrix.setIdentityM(modelMatrix, 0)
+            Matrix.translateM(modelMatrix, 0, nc.pos.x, nc.pos.y, nc.pos.z)
+            Matrix.rotateM(modelMatrix, 0, Math.toDegrees(nc.yaw.toDouble()).toFloat(), 0f, 1f, 0f)
+            drawMesh(
+                a.necroMesh,
+                0.24f, 0.42f, 0.38f,
+                0.14f + f,
+                0.88f + ward * 0.35f + f,
+                0.62f + ward * 0.35f + f
+            )
+        }
+
+        // Cykliczne Bossy Areny (Multi-phase towering overlords)
+        for (b in simulation.bosses) {
+            if (!b.active) continue
+            val f = b.hitFlash
+            val p2 = b.phase >= 2
+            val pulse = 1.0f + sin(b.eyePulse) * (if (p2) 0.10f else 0.05f)
+            val enrageFlicker = if (p2) (0.5f + 0.5f * sin(b.eyePulse * 2.1f)) else 0f
+            val br = b.archetype.r
+            val bg = b.archetype.g
+            val bb = b.archetype.b
+
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, a.stoneTextureId)
+            Matrix.setIdentityM(modelMatrix, 0)
+            Matrix.translateM(modelMatrix, 0, b.pos.x, b.pos.y, b.pos.z)
+            Matrix.rotateM(modelMatrix, 0, Math.toDegrees(b.yaw.toDouble()).toFloat(), 0f, 1f, 0f)
+            Matrix.scaleM(modelMatrix, 0, 1.38f * pulse, 1.38f * pulse, 1.38f * pulse)
+            drawMesh(
+                a.bossBodyMesh,
+                0.35f + br * 0.38f,
+                0.22f + bg * 0.32f,
+                0.24f + bb * 0.32f,
+                br * (0.65f + enrageFlicker * 0.75f) + f,
+                bg * (0.48f + enrageFlicker * 0.45f) + f,
+                bb * (0.52f + enrageFlicker * 0.45f) + f
+            )
+
+            // Orbiting jagged boss crown spikes
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, a.whiteTextureId)
+            Matrix.setIdentityM(modelMatrix, 0)
+            Matrix.translateM(modelMatrix, 0, b.pos.x, b.pos.y + 0.35f, b.pos.z)
+            Matrix.rotateM(modelMatrix, 0, Math.toDegrees(b.spinAngle.toDouble()).toFloat(), 0f, 1f, 0f)
+            Matrix.scaleM(modelMatrix, 0, 1.25f * pulse, 1.25f, 1.25f * pulse)
+            drawMesh(
+                a.bossCrownMesh,
+                br * 0.2f, bg * 0.2f, bb * 0.2f,
+                br * (1.45f + enrageFlicker) + f,
+                bg * (1.35f + enrageFlicker * 0.6f) + f,
+                bb * (1.35f + enrageFlicker * 0.6f) + f
+            )
+
+            // Blazing inner core + spinning energy ring
+            Matrix.setIdentityM(modelMatrix, 0)
+            Matrix.translateM(modelMatrix, 0, b.pos.x, b.pos.y + 0.2f, b.pos.z)
+            Matrix.rotateM(modelMatrix, 0, -globalTime * 140f, 0f, 1f, 0f)
+            Matrix.scaleM(modelMatrix, 0, 1.25f, 1.35f, 1.25f)
+            drawMesh(a.octahedronMesh, 0.2f, 0.1f, 0.1f, br * 2.1f + f, bg * 2.0f + f, bb * 2.0f + f)
+        }
+
+        // Additive floor telegraph rings for Kamikaze blast, Leaper coil, Necro ward aura & Boss Slam
+        GLES30.glEnable(GLES30.GL_BLEND)
+        GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE)
+        GLES30.glDepthMask(false)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, a.whiteTextureId)
+
+        for (k in simulation.kamikazes) {
+            if (!k.active || !k.priming) continue
+            val progress = (1f - (k.fuseTimer / k.fuseDuration)).coerceIn(0f, 1f)
+            val outerScale = k.blastRadius / 0.296f
+            Matrix.setIdentityM(modelMatrix, 0)
+            Matrix.translateM(modelMatrix, 0, k.pos.x, 0.08f, k.pos.z)
+            Matrix.rotateM(modelMatrix, 0, 90f, 1f, 0f, 0f)
+            Matrix.scaleM(modelMatrix, 0, outerScale, outerScale, 1f)
+            drawMesh(a.haloRingMesh, 0f, 0f, 0f, 1.75f, 0.28f, 0.08f)
+
+            val fillScale = outerScale * (0.25f + 0.75f * progress)
+            Matrix.setIdentityM(modelMatrix, 0)
+            Matrix.translateM(modelMatrix, 0, k.pos.x, 0.09f, k.pos.z)
+            Matrix.rotateM(modelMatrix, 0, 90f, 1f, 0f, 0f)
+            Matrix.scaleM(modelMatrix, 0, fillScale, fillScale, 1f)
+            drawMesh(a.haloRingMesh, 0f, 0f, 0f, 1.95f, 0.72f, 0.14f)
+        }
+
+        for (lp in simulation.leapers) {
+            if (!lp.active || lp.coilTimer <= 0f) continue
+            val ringScale = (1.35f / 0.296f)
+            Matrix.setIdentityM(modelMatrix, 0)
+            Matrix.translateM(modelMatrix, 0, lp.pos.x, 0.08f, lp.pos.z)
+            Matrix.rotateM(modelMatrix, 0, 90f, 1f, 0f, 0f)
+            Matrix.scaleM(modelMatrix, 0, ringScale, ringScale, 1f)
+            drawMesh(a.haloRingMesh, 0f, 0f, 0f, 1.25f, 0.28f, 1.75f)
+        }
+
+        for (nc in simulation.necros) {
+            if (!nc.active || !nc.isLethal) continue
+            val auraScale = nc.auraRadius / 0.296f
+            val wardGlow = 0.55f + 0.35f * sin(nc.wardPulse)
+            Matrix.setIdentityM(modelMatrix, 0)
+            Matrix.translateM(modelMatrix, 0, nc.pos.x, 0.09f, nc.pos.z)
+            Matrix.rotateM(modelMatrix, 0, 90f, 1f, 0f, 0f)
+            Matrix.scaleM(modelMatrix, 0, auraScale, auraScale, 1f)
+            drawMesh(a.haloRingMesh, 0f, 0f, 0f, 0.28f * wardGlow, 1.35f * wardGlow, 0.92f * wardGlow)
+        }
+
+        for (b in simulation.bosses) {
+            if (!b.active || !b.slamPriming) continue
+            val slamScale = b.slamRadius / 0.296f
+            val p = (1f - (b.slamTimer / 1.05f)).coerceIn(0f, 1f)
+            Matrix.setIdentityM(modelMatrix, 0)
+            Matrix.translateM(modelMatrix, 0, b.slamX, 0.10f, b.slamZ)
+            Matrix.rotateM(modelMatrix, 0, 90f, 1f, 0f, 0f)
+            Matrix.scaleM(modelMatrix, 0, slamScale, slamScale, 1f)
+            drawMesh(a.haloRingMesh, 0f, 0f, 0f, 2.0f, 0.18f, 0.22f)
+
+            val innerScale = slamScale * (0.2f + 0.8f * p)
+            Matrix.setIdentityM(modelMatrix, 0)
+            Matrix.translateM(modelMatrix, 0, b.slamX, 0.11f, b.slamZ)
+            Matrix.rotateM(modelMatrix, 0, 90f, 1f, 0f, 0f)
+            Matrix.scaleM(modelMatrix, 0, innerScale, innerScale, 1f)
+            drawMesh(a.haloRingMesh, 0f, 0f, 0f, 2.0f, 0.65f, 0.18f)
+        }
+
+        GLES30.glDepthMask(true)
+        GLES30.glDisable(GLES30.GL_BLEND)
     }
 
     private fun drawEnemyBolts(a: ProceduralAssets) {

@@ -54,6 +54,113 @@ class GameSimulation(
     private val frameInput = InputController.FrameInput()
     private val rng = Random(2026)
 
+    private val tacticalHost = object : TacticalCombatHost {
+        override val playerPos: Vec3 get() = this@GameSimulation.playerPos
+        override val rng: Random get() = this@GameSimulation.rng
+        override val currentWave: Int get() = spawnDirector.currentWave
+        override val skulls1: Array<SkullEntity> get() = this@GameSimulation.skulls1
+        override val skulls2: Array<SkullEntity> get() = this@GameSimulation.skulls2
+
+        override fun spawnTelegraph(x: Float, z: Float, r: Float, g: Float, b: Float) =
+            this@GameSimulation.spawnTelegraph(x, z, r, g, b)
+
+        override fun spawnBurst(x: Float, y: Float, z: Float, count: Int, r: Float, g: Float, b: Float, speed: Float) =
+            this@GameSimulation.spawnBurst(x, y, z, count, r, g, b, speed)
+
+        override fun spawnEnemyBolt(x: Float, y: Float, z: Float, tx: Float, ty: Float, tz: Float, speed: Float) =
+            this@GameSimulation.spawnEnemyBolt(x, y, z, tx, ty, tz, speed)
+
+        override fun dropGems(x: Float, y: Float, z: Float, count: Int) =
+            this@GameSimulation.dropGems(x, y, z, count)
+
+        override fun maybeDropPowerUp(x: Float, y: Float, z: Float, chance: Float) =
+            this@GameSimulation.maybeDropPowerUp(x, y, z, chance)
+
+        override fun spawnPowerUp(x: Float, y: Float, z: Float) =
+            this@GameSimulation.spawnPowerUp(x, y, z)
+
+        override fun grantHomingCharges(amount: Int) {
+            if (powerTier >= 3) {
+                homingCharges += amount
+            } else {
+                totalGemsCollected += amount / 2
+            }
+        }
+
+        override fun spawnSkullMinion(x: Float, y: Float, z: Float, isTier2: Boolean) =
+            spawnSkull(x, y, z, isTier2)
+
+        override fun registerHitFeedback(wx: Float, wy: Float, wz: Float, isWeak: Boolean) {
+            if (isWeak) weakPointPulse = 1.0f
+            registerHit(wx, wy, wz, isWeak)
+        }
+
+        override fun registerDeflectFeedback(wx: Float, wy: Float, wz: Float) {
+            audio.playEnemyDeflect(wx, wy, wz)
+            spawnBurst(wx, wy, wz, 5, 0.55f, 0.85f, 1.0f, 7.2f)
+        }
+
+        override fun registerKillFeedback(heavy: Boolean, hitstopSec: Float, d: DaggerEntity?) {
+            registerKill(heavy, hitstopSec)
+            if (d != null) onHomingKillRefund(d)
+        }
+
+        override fun addCameraShake(amount: Float) {
+            cameraShake = (cameraShake + amount).coerceAtMost(1.0f)
+        }
+
+        override fun showBanner(text: String, durationPulse: Float) {
+            powerUpBanner = text
+            powerUpBannerPulse = durationPulse
+        }
+
+        override fun triggerEnrageAudio() {
+            audio.playEnrageSting()
+            haptics?.centipedeSplit()
+        }
+
+        override fun playEnemyDeathAudio(x: Float, y: Float, z: Float, heavy: Boolean) {
+            audio.playEnemyDeath(x, y, z, heavy)
+            haptics?.enemyKill(heavy)
+        }
+
+        override fun onBossDefeatedReward() {
+            powerUpBanner = "BOSS POKONANY! +500 PKT · DAR"
+            powerUpBannerPulse = 1.45f
+            levelUpFlash = 1.0f
+            audio.playLevelUpChord(powerTier)
+            haptics?.levelUp()
+            if (pendingPerkChoices.isEmpty()) {
+                pendingPerkChoices = PerkType.entries.shuffled(rng).take(3)
+                input.clearHeldStates()
+            }
+            emitHud()
+        }
+
+        override fun onPlayerKilledBy(cause: DeathCause) {
+            triggerDeath(DeathReason.ENEMY, cause)
+        }
+
+        override fun onTacticalEnemyKilled(kind: EnemyKind) {
+            totalKills++
+            when (kind) {
+                EnemyKind.KAMIKAZE -> kamikazeKills++
+                EnemyKind.ABYSS_KNIGHT -> knightKills++
+                EnemyKind.SHADOW_LEAPER -> leaperKills++
+                EnemyKind.NECRO_PRIEST -> necroKills++
+                EnemyKind.ARENA_BOSS -> bossKills++
+                else -> Unit
+            }
+        }
+    }
+
+    private val tacticalSystem = TacticalEnemySystem(tacticalHost)
+    val kamikazes: Array<KamikazeEntity> get() = tacticalSystem.kamikazes
+    val knights: Array<KnightEntity> get() = tacticalSystem.knights
+    val leapers: Array<LeaperEntity> get() = tacticalSystem.leapers
+    val necros: Array<NecroEntity> get() = tacticalSystem.necros
+    val bosses: Array<ArenaBossEntity> get() = tacticalSystem.bosses
+
     init {
         seedAbyssEmbers()
     }
@@ -102,6 +209,12 @@ class GameSimulation(
     private var cultistKills = 0
     private var abominationKills = 0
     private var tendrilKills = 0
+    private var kamikazeKills = 0
+    private var knightKills = 0
+    private var leaperKills = 0
+    private var necroKills = 0
+    private var bossKills = 0
+    private var lastAnnouncedRank = com.example.game.data.RunRank.D
     private var peakTier = 1
     private var magnetActive = false
 
@@ -312,6 +425,7 @@ class GameSimulation(
         for (td in tendrils) td.active = false
         for (eb in enemyBolts) eb.active = false
         for (pu in powerUps) pu.active = false
+        tacticalSystem.reset()
 
         spawnDirector.reset()
         input.clearHeldStates()
@@ -339,6 +453,12 @@ class GameSimulation(
         cultistKills = 0
         abominationKills = 0
         tendrilKills = 0
+        kamikazeKills = 0
+        knightKills = 0
+        leaperKills = 0
+        necroKills = 0
+        bossKills = 0
+        lastAnnouncedRank = com.example.game.data.RunRank.D
         peakTier = 1
         magnetActive = false
 
@@ -557,12 +677,22 @@ class GameSimulation(
         updateCultists(enemyDt)
         updateAbominations(enemyDt)
         updateTendrils(enemyDt)
+        tacticalSystem.updateAll(enemyDt)
         updateEnemyBolts(enemyDt)
         updatePowerUps(dt)
         updateGems(dt)
         updateSparks(dt)
         updateAbyssEmbers(realDt)
         updateAudioSpatial()
+
+        val liveRank = com.example.game.data.RunRank.fromScore(currentRunScore())
+        if (liveRank.ordinal > lastAnnouncedRank.ordinal) {
+            lastAnnouncedRank = liveRank
+            if (powerUpBannerPulse < 0.25f) {
+                powerUpBanner = "RANGA ${liveRank.code}: ${liveRank.title.uppercase()}"
+                powerUpBannerPulse = 1.05f
+            }
+        }
 
         emitHudThrottled(realDt)
     }
@@ -1102,6 +1232,51 @@ class GameSimulation(
                 found = true
             }
         }
+        for (b in tacticalSystem.bosses) {
+            if (!b.active) continue
+            val dSq = playerPos.distanceSqTo(b.pos)
+            if (dSq < bestDistSq) {
+                bestDistSq = dSq
+                out.set(b.pos)
+                found = true
+            }
+        }
+        for (kn in tacticalSystem.knights) {
+            if (!kn.active) continue
+            val dSq = playerPos.distanceSqTo(kn.backCrystalWorld)
+            if (dSq < bestDistSq) {
+                bestDistSq = dSq
+                out.set(kn.backCrystalWorld)
+                found = true
+            }
+        }
+        for (k in tacticalSystem.kamikazes) {
+            if (!k.active) continue
+            val dSq = playerPos.distanceSqTo(k.pos)
+            if (dSq < bestDistSq) {
+                bestDistSq = dSq
+                out.set(k.pos)
+                found = true
+            }
+        }
+        for (lp in tacticalSystem.leapers) {
+            if (!lp.active) continue
+            val dSq = playerPos.distanceSqTo(lp.pos)
+            if (dSq < bestDistSq) {
+                bestDistSq = dSq
+                out.set(lp.pos)
+                found = true
+            }
+        }
+        for (nc in tacticalSystem.necros) {
+            if (!nc.active) continue
+            val dSq = playerPos.distanceSqTo(nc.pos)
+            if (dSq < bestDistSq) {
+                bestDistSq = dSq
+                out.set(nc.pos)
+                found = true
+            }
+        }
         return found
     }
 
@@ -1504,7 +1679,7 @@ class GameSimulation(
             }
         }
 
-        return false
+        return tacticalSystem.checkProjectileCollisions(d, ::consumeHitOrPierce)
     }
 
     private fun registerHit(wx: Float, wy: Float, wz: Float, isWeak: Boolean) {
@@ -1560,6 +1735,34 @@ class GameSimulation(
                     val r = (4f + rng.nextFloat() * 14f).coerceAtMost(GameConstants.ARENA_RADIUS - 3f)
                     spawnTendril(cos(a) * r, sin(a) * r)
                 }
+            }
+            EnemyKind.KAMIKAZE -> {
+                for (i in 0 until count) {
+                    val a = angleRad + (i - count * 0.5f) * 0.28f
+                    tacticalSystem.spawnKamikaze(cos(a) * clampedDist, sin(a) * clampedDist)
+                }
+            }
+            EnemyKind.ABYSS_KNIGHT -> {
+                for (i in 0 until count) {
+                    val a = angleRad + (i - count * 0.5f) * 0.55f
+                    tacticalSystem.spawnKnight(cos(a) * clampedDist, sin(a) * clampedDist)
+                }
+            }
+            EnemyKind.SHADOW_LEAPER -> {
+                for (i in 0 until count) {
+                    val a = angleRad + (i - count * 0.5f) * 0.42f
+                    tacticalSystem.spawnLeaper(cos(a) * clampedDist, sin(a) * clampedDist)
+                }
+            }
+            EnemyKind.NECRO_PRIEST -> {
+                for (i in 0 until count) {
+                    val a = angleRad + i * 1.3f
+                    tacticalSystem.spawnNecro(cos(a) * clampedDist, sin(a) * clampedDist, a)
+                }
+            }
+            EnemyKind.ARENA_BOSS -> {
+                val arch = spawnDirector.consumeNextBossArchetype()
+                tacticalSystem.spawnBoss(baseX, baseZ, angleRad, arch)
             }
         }
     }
@@ -2419,6 +2622,7 @@ class GameSimulation(
                         }
                     }
                 }
+                tacticalSystem.applyVoidNova(playerPos, rSq)
             }
             PowerUpType.WARD_ORB -> {
                 wardCharges++
@@ -2729,6 +2933,12 @@ class GameSimulation(
             bossPresence = maxOf(bossPresence, 0.45f + panOut[1] * 0.55f)
             if (ab.enraged) enrageActive = true
         }
+        for (b in tacticalSystem.bosses) {
+            if (!b.active) continue
+            audio.computePanAndAtten(b.pos.x, b.pos.y, b.pos.z, panOut)
+            bossPresence = maxOf(bossPresence, 0.65f + panOut[1] * 0.35f)
+            if (b.phase >= 2) enrageActive = true
+        }
 
         val distFromCenter = hypot(playerPos.x, playerPos.z)
         val edgeDanger = ((distFromCenter - 18.2f) / (GameConstants.ARENA_RADIUS - 18.2f)).coerceIn(0f, 1f)
@@ -2744,6 +2954,15 @@ class GameSimulation(
         audio.updateThreatLoops(skG, skP, sqG, sqP, ceG, ceP)
         audio.updateAmbient(ambInt, hbInt)
     }
+
+    private fun currentRunScore(): Int = com.example.game.data.computeRunScore(
+        elapsedSeconds = elapsedSeconds,
+        wave = spawnDirector.currentWave,
+        kills = totalKills,
+        bestCombo = bestComboThisRun,
+        bossesDefeated = bossKills,
+        peakTier = peakTier
+    )
 
     private fun triggerDeath(reason: DeathReason, cause: DeathCause) {
         if (phase != GamePhase.PLAYING) return
@@ -2792,12 +3011,15 @@ class GameSimulation(
         if (bestComboThisRun > 0) {
             onBestComboCandidate(bestComboThisRun)
         }
+        val finalScore = currentRunScore()
         onRunFinished(
             RunRecord(
                 timeSeconds = elapsedSeconds,
                 kills = totalKills,
                 bestCombo = bestComboThisRun,
-                wave = spawnDirector.currentWave
+                wave = spawnDirector.currentWave,
+                score = finalScore,
+                bossesDefeated = bossKills
             )
         )
         onPhaseChanged(phase)
@@ -2883,11 +3105,26 @@ class GameSimulation(
         // Compute off-screen / behind threat indicator arcs (up to 6 most urgent)
         threatScratch.clear()
         if (phase == GamePhase.PLAYING) {
+            for (b in tacticalSystem.bosses) {
+                if (b.active) pushThreat(b.pos.x, b.pos.z, 30f, kind = 3)
+            }
             for (eb in enemyBolts) {
                 if (eb.active) pushThreat(eb.pos.x, eb.pos.z, 13.5f, kind = 1, alwaysShow = false)
             }
             for (ab in abominations) {
                 if (ab.active) pushThreat(ab.pos.x, ab.pos.z, 28f, kind = 3)
+            }
+            for (k in tacticalSystem.kamikazes) {
+                if (k.active) pushThreat(k.pos.x, k.pos.z, 16f, kind = 1, alwaysShow = k.priming)
+            }
+            for (lp in tacticalSystem.leapers) {
+                if (lp.active) pushThreat(lp.pos.x, lp.pos.z, 18f, kind = 0)
+            }
+            for (kn in tacticalSystem.knights) {
+                if (kn.active) pushThreat(kn.pos.x, kn.pos.z, 20f, kind = 2)
+            }
+            for (nc in tacticalSystem.necros) {
+                if (nc.active) pushThreat(nc.pos.x, nc.pos.z, 22f, kind = 3)
             }
             for (c in centipedes) {
                 if (!c.active) continue
@@ -2912,6 +3149,10 @@ class GameSimulation(
             }
         }
         val activeThreats = if (threatScratch.isEmpty()) emptyList() else threatScratch.take(6)
+
+        val activeBoss = tacticalSystem.bosses.firstOrNull { it.active }
+        val scoreNow = currentRunScore()
+        val rankNow = com.example.game.data.RunRank.fromScore(scoreNow)
 
         val distFromCenter = hypot(playerPos.x, playerPos.z)
         val voidEdgeDanger = ((distFromCenter - 18.2f) / (GameConstants.ARENA_RADIUS - 18.2f)).coerceIn(0f, 1f)
@@ -2947,11 +3188,18 @@ class GameSimulation(
                 cultistKills = cultistKills,
                 abominationKills = abominationKills,
                 tendrilKills = tendrilKills,
+                kamikazeKills = kamikazeKills,
+                knightKills = knightKills,
+                leaperKills = leaperKills,
+                necroKills = necroKills,
+                bossKills = bossKills,
                 gemsCollected = totalGemsCollected,
                 waveReached = spawnDirector.currentWave,
                 peakTier = peakTier,
                 perksTaken = perksTaken,
-                bestCombo = bestComboThisRun
+                bestCombo = bestComboThisRun,
+                runScore = scoreNow,
+                runRank = rankNow
             ),
             powerTier = powerTier,
             totalGems = totalGemsCollected,
@@ -2985,6 +3233,17 @@ class GameSimulation(
             wormSegmentsLeft = trackedWorm?.livingSegments ?: 0,
             wormIsGigapede = trackedWorm?.isGigapede == true,
             wormEnraged = trackedWorm?.enraged == true,
+            bossActive = activeBoss != null,
+            bossName = activeBoss?.archetype?.displayName.orEmpty(),
+            bossSubtitle = activeBoss?.archetype?.subtitle.orEmpty(),
+            bossPhase = activeBoss?.phase ?: 1,
+            bossHpRatio = if (activeBoss != null && activeBoss.maxHp > 0f) (activeBoss.hp / activeBoss.maxHp).coerceIn(0f, 1f) else 0f,
+            bossAccentR = activeBoss?.archetype?.r ?: 1f,
+            bossAccentG = activeBoss?.archetype?.g ?: 0.36f,
+            bossAccentB = activeBoss?.archetype?.b ?: 0.08f,
+            bossSlamWarning = activeBoss?.slamPriming == true,
+            runScore = scoreNow,
+            runRank = rankNow,
             comboCount = comboCount,
             comboTimerRatio = (comboTimer / 3.2f).coerceIn(0f, 1f),
             bestCombo = bestComboThisRun,

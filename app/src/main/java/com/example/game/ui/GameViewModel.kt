@@ -75,8 +75,10 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             viewModelScope.launch {
                 val updatedRuns = repository.saveRunRecord(record)
                 val updatedBest = maxOf(_settings.value.bestTimeSeconds, record.timeSeconds)
+                val updatedBestScore = maxOf(_settings.value.bestScoreRecord, record.score)
                 _settings.value = _settings.value.copy(
                     bestTimeSeconds = updatedBest,
+                    bestScoreRecord = updatedBestScore,
                     topRuns = updatedRuns
                 )
             }
