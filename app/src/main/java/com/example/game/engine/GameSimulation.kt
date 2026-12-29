@@ -1,0 +1,2800 @@
+package com.example.game.engine
+
+import com.example.game.audio.GameHaptics
+import com.example.game.audio.ProceduralAudioEngine
+import com.example.game.data.DeathBreakdown
+import com.example.game.data.DeathReason
+import com.example.game.data.GamePhase
+import com.example.game.data.HudSnapshot
+import com.example.game.math.Vec3
+import kotlin.math.PI
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.sin
+import kotlin.math.sqrt
+import kotlin.random.Random
+
+/**
+ * Complete zero-GC simulation core for Kapi-Kluska Infernal Wave.
+ * Drives player physics (Quake-style + Dagger Jump), weapon tiers, gem magnet rules,
+ * enemy behaviors, swept projectile hits, SpawnDirector, and 3D spatial audio updates.
+ */
+class GameSimulation(
+    val input: InputController,
+    val audio: ProceduralAudioEngine,
+    private val haptics: GameHaptics? = null,
+    private val onBestTimeCandidate: (Double) -> Unit,
+    private val onPhaseChanged: (GamePhase) -> Unit,
+    private val onSkinUnlocked: (WeaponSkin) -> Unit = {},
+    private val onBestComboCandidate: (Int) -> Unit = {}
+) {
+    // Public read-only pools consumed by RetroGlRenderer on the GL thread
+    val daggers = Array(GameConstants.MAX_DAGGERS) { DaggerEntity() }
+    val sparks = Array(GameConstants.MAX_SPARKS) { SparkEntity() }
+    val gems = Array(GameConstants.MAX_GEMS) { GemEntity() }
+    val squids = Array(GameConstants.MAX_SQUIDS) { SquidEntity() }
+    val skulls1 = Array(GameConstants.MAX_SKULL1) { SkullEntity() }
+    val skulls2 = Array(GameConstants.MAX_SKULL2) { SkullEntity().apply { isTier2 = true } }
+    val centipedes = Array(GameConstants.MAX_CENTIPEDES) { CentipedeEntity() }
+    val spiders = Array(GameConstants.MAX_SPIDERS) { SpiderEntity() }
+    val eggs = Array(GameConstants.MAX_EGGS) { SpiderEggEntity() }
+    val telegraphs = Array(GameConstants.MAX_TELEGRAPHS) { TelegraphEntity() }
+    val abyssEmbers = Array(GameConstants.MAX_ABYSS_EMBERS) { AmbientEmberEntity() }
+    val cultists = Array(GameConstants.MAX_CULTISTS) { CultistEntity() }
+    val abominations = Array(GameConstants.MAX_ABOMINATIONS) { AbominationEntity() }
+    val tendrils = Array(GameConstants.MAX_TENDRILS) { TendrilEntity() }
+    val enemyBolts = Array(GameConstants.MAX_ENEMY_BOLTS) { EnemyBoltEntity() }
+    val powerUps = Array(GameConstants.MAX_POWERUPS) { PowerUpEntity() }
+
+    private val spawnDirector = SpawnDirector()
+    private val frameInput = InputController.FrameInput()
+    private val rng = Random(2026)
+
+    init {
+        seedAbyssEmbers()
+    }
+
+    // Pre-allocated scratch vectors (zero GC)
+    private val lookDir = Vec3(0f, 0f, -1f)
+    private val forwardFlat = Vec3(0f, 0f, -1f)
+    private val rightFlat = Vec3(1f, 0f, 0f)
+    private val wishDir = Vec3()
+    private val tmpVec = Vec3()
+    private val tmpTarget = Vec3()
+    private val muzzlePos = Vec3()
+
+    // Player state
+    val playerPos = Vec3(0f, GameConstants.PLAYER_EYE_HEIGHT, 6f)
+    val playerVel = Vec3()
+    var yaw = 0f
+    var pitch = 0f
+    private var grounded = true
+    private var jumpBufferTimer = 0f
+    private var coyoteTimer = 0f
+
+    // Game loop state
+    @Volatile var phase: GamePhase = GamePhase.TITLE
+        private set
+    var elapsedSeconds: Double = 0.0
+        private set
+    @Volatile var bestTimeSeconds: Double = 0.0
+    var isNewBest = false
+        private set
+    var deathReason = DeathReason.NONE
+        private set
+    var deathCause = DeathCause.NONE
+        private set
+
+    // Per-run kill breakdown
+    private var totalKills = 0
+    private var squidKills = 0
+    private var skull1Kills = 0
+    private var skull2Kills = 0
+    private var centipedeKills = 0
+    private var gigapedeKills = 0
+    private var spiderKills = 0
+    private var eggKills = 0
+    private var cultistKills = 0
+    private var abominationKills = 0
+    private var tendrilKills = 0
+    private var peakTier = 1
+    private var magnetActive = false
+
+    // Weapons, Perks & Power-Ups
+    var activeWeapon = WeaponMode.DAGGERS
+        private set
+    private var lastSecondaryWeapon = WeaponMode.VOID_LANCE
+    private val activePerks = ArrayList<PerkType>(8)
+    private var pendingPerkChoices: List<PerkType> = emptyList()
+    private var lastPerkWave = 1
+    private var perksTaken = 0
+    private var wardCharges = 0
+    private var wardInvulnTimer = 0f
+    private var overdriveRemaining = 0f
+    private var timeRiftRemaining = 0f
+    var powerUpBanner = ""
+        private set
+    var powerUpBannerPulse = 0f
+        private set
+    private var novaFlash = 0f
+    private var enemyBoltCursor = 0
+    private var powerUpCursor = 0
+
+    private fun perkCount(type: PerkType): Int {
+        var n = 0
+        for (p in activePerks) if (p == type) n++
+        return n
+    }
+
+    fun hasActivePerkChoice(): Boolean = pendingPerkChoices.isNotEmpty()
+
+    fun getNovaFlash(): Float = novaFlash
+    fun getWardCharges(): Int = wardCharges
+    fun getTimeRiftRemaining(): Float = timeRiftRemaining
+    fun getOverdriveRemaining(): Float = overdriveRemaining
+
+    fun cycleWeapon() {
+        val next = (activeWeapon.ordinal + 1) % WeaponMode.entries.size
+        activeWeapon = WeaponMode.entries[next]
+        if (activeWeapon != WeaponMode.DAGGERS) {
+            lastSecondaryWeapon = activeWeapon
+        }
+        powerUpBanner = activeWeapon.label
+        powerUpBannerPulse = 0.6f
+        emitHud()
+    }
+
+    fun quickSwapWeapon() {
+        activeWeapon = if (activeWeapon == WeaponMode.DAGGERS) {
+            lastSecondaryWeapon
+        } else {
+            lastSecondaryWeapon = activeWeapon
+            WeaponMode.DAGGERS
+        }
+        powerUpBanner = activeWeapon.label
+        powerUpBannerPulse = 0.55f
+        haptics?.armorHit()
+        emitHud()
+    }
+
+    fun selectWeapon(index: Int) {
+        if (index in WeaponMode.entries.indices) {
+            val target = WeaponMode.entries[index]
+            if (activeWeapon != target) {
+                activeWeapon = target
+                if (activeWeapon != WeaponMode.DAGGERS) {
+                    lastSecondaryWeapon = activeWeapon
+                }
+                powerUpBanner = activeWeapon.label
+                powerUpBannerPulse = 0.6f
+                emitHud()
+            }
+        }
+    }
+
+    fun selectPerk(id: String) {
+        if (pendingPerkChoices.isEmpty()) return
+        val chosen = pendingPerkChoices.firstOrNull { it.name == id } ?: pendingPerkChoices.first()
+        activePerks.add(chosen)
+        perksTaken++
+        if (chosen == PerkType.ABYSSAL_WARD) {
+            wardCharges++
+        }
+        pendingPerkChoices = emptyList()
+        powerUpBanner = "PERK: ${chosen.title}"
+        powerUpBannerPulse = 1.0f
+        levelUpFlash = 0.65f
+        haptics?.levelUp()
+        audio.playLevelUpChord(powerTier)
+        emitHud()
+    }
+
+    // Tuning pushed live from Settings
+    @Volatile var lookSensitivity = 1.0f
+    @Volatile var fovDegrees = 92f
+    @Volatile var invertY = false
+    @Volatile var autoFireTouch = false
+    @Volatile var activeSkin: WeaponSkin = WeaponSkin.EMBER
+    @Volatile var unlockedSkinNames: Set<String> = setOf("EMBER")
+
+    // Combo, alerts & threat tracking
+    private var comboCount = 0
+    private var comboTimer = 0f
+    private var bestComboThisRun = 0
+    private var incomingAlert = ""
+    private var incomingAlertPulse = 0f
+    private val threatScratch = ArrayList<com.example.game.data.ThreatMarker>(16)
+
+    // Weapon & Power Progression
+    var powerTier = 1
+        private set
+    var totalGemsCollected = 0
+        private set
+    var homingCharges = 0
+        private set
+    var unspentHomingEarnedAtTier3 = 0
+        private set
+
+    private var fireHoldTime = 0f
+    private var sprayAccumulator = 0f
+    private var shotgunCooldown = 0f
+    private var homingCooldown = 0f
+    private var gemMagnetLockout = 0f
+    private var spraySpawnCounter = 0
+    private var hitStreak = 0
+    private var hitStreakResetTimer = 0f
+    private var gemChimeCombo = 0
+    private var gemChimeTimer = 0f
+
+    // Juice / Camera / Diegetic hand timers
+    var hitstopRealTimer = 0f
+        private set
+    var cameraShake = 0f
+        private set
+    var recoilKick = 0f
+        private set
+    var handGlowPulse = 0f
+        private set
+    var muzzleFlashPulse = 0f
+        private set
+    var levelUpFlash = 0f
+        private set
+    var deathFlash = 0f
+        private set
+    var titleOrbitAngle = 0f
+        private set
+    private var hitMarkerPulse = 0f
+    private var weakPointPulse = 0f
+    private var daggerJumpFlash = 0f
+    private var isHomingTargetLocked = false
+    private var shotPulse = 0f
+
+    private var daggerCursor = 0
+    private var sparkCursor = 0
+    private var gemCursor = 0
+    private var telegraphCursor = 0
+
+    // Snapshot for UI thread (immutable values written periodically)
+    @Volatile var latestHud = HudSnapshot()
+        private set
+    private var hudEmitTimer = 0f
+
+    fun startNewRun() {
+        resetWorld()
+        phase = GamePhase.PLAYING
+        audio.setPaused(false)
+        onPhaseChanged(phase)
+        emitHud()
+    }
+
+    fun setPaused(paused: Boolean) {
+        if (paused && phase == GamePhase.PLAYING) {
+            phase = GamePhase.PAUSED
+            audio.setPaused(true)
+            input.clearHeldStates()
+            onPhaseChanged(phase)
+            emitHud()
+        } else if (!paused && phase == GamePhase.PAUSED) {
+            phase = GamePhase.PLAYING
+            audio.setPaused(false)
+            input.clearHeldStates()
+            onPhaseChanged(phase)
+            emitHud()
+        }
+    }
+
+    fun resetWorld() {
+        for (d in daggers) d.active = false
+        for (s in sparks) s.active = false
+        for (g in gems) { g.active = false; g.claimedBySpiderIndex = -1 }
+        for (sq in squids) sq.active = false
+        for (sk in skulls1) sk.active = false
+        for (sk in skulls2) sk.active = false
+        for (c in centipedes) {
+            c.active = false
+            for (seg in c.segments) seg.active = false
+        }
+        for (sp in spiders) { sp.active = false; sp.carriedGems = 0; sp.targetGemIndex = -1 }
+        for (e in eggs) e.active = false
+        for (t in telegraphs) t.active = false
+        for (cu in cultists) cu.active = false
+        for (ab in abominations) ab.active = false
+        for (td in tendrils) td.active = false
+        for (eb in enemyBolts) eb.active = false
+        for (pu in powerUps) pu.active = false
+
+        spawnDirector.reset()
+        input.clearHeldStates()
+
+        playerPos.set(0f, GameConstants.PLAYER_EYE_HEIGHT, 6f)
+        playerVel.set(0f, 0f, 0f)
+        yaw = 0f
+        pitch = -0.05f
+        grounded = true
+        jumpBufferTimer = 0f
+        coyoteTimer = 0f
+
+        elapsedSeconds = 0.0
+        isNewBest = false
+        deathReason = DeathReason.NONE
+        deathCause = DeathCause.NONE
+        totalKills = 0
+        squidKills = 0
+        skull1Kills = 0
+        skull2Kills = 0
+        centipedeKills = 0
+        gigapedeKills = 0
+        spiderKills = 0
+        eggKills = 0
+        cultistKills = 0
+        abominationKills = 0
+        tendrilKills = 0
+        peakTier = 1
+        magnetActive = false
+
+        activeWeapon = WeaponMode.DAGGERS
+        lastSecondaryWeapon = WeaponMode.VOID_LANCE
+        activePerks.clear()
+        pendingPerkChoices = emptyList()
+        lastPerkWave = 1
+        perksTaken = 0
+        wardCharges = 0
+        wardInvulnTimer = 0f
+        overdriveRemaining = 0f
+        timeRiftRemaining = 0f
+        powerUpBanner = ""
+        powerUpBannerPulse = 0f
+        novaFlash = 0f
+
+        powerTier = 1
+        totalGemsCollected = 0
+        homingCharges = 0
+        unspentHomingEarnedAtTier3 = 0
+
+        fireHoldTime = 0f
+        sprayAccumulator = 0f
+        shotgunCooldown = 0f
+        homingCooldown = 0f
+        gemMagnetLockout = 0f
+        spraySpawnCounter = 0
+        hitStreak = 0
+        hitStreakResetTimer = 0f
+        gemChimeCombo = 0
+        gemChimeTimer = 0f
+
+        hitstopRealTimer = 0f
+        cameraShake = 0f
+        recoilKick = 0f
+        handGlowPulse = 0f
+        muzzleFlashPulse = 0f
+        levelUpFlash = 0f
+        deathFlash = 0f
+        hitMarkerPulse = 0f
+        weakPointPulse = 0f
+        daggerJumpFlash = 0f
+        shotPulse = 0f
+        isHomingTargetLocked = false
+        comboCount = 0
+        comboTimer = 0f
+        bestComboThisRun = 0
+        incomingAlert = ""
+        incomingAlertPulse = 0f
+    }
+
+    fun step(rawDt: Float) {
+        // Strict frame delta clamp so backgrounding or mobile spikes never tunnel player/bullets
+        val realDt = rawDt.coerceIn(0.0005f, 0.05f)
+        input.consume(frameInput)
+
+        if (frameInput.pauseRequested) {
+            if (phase == GamePhase.PLAYING) {
+                setPaused(true)
+                return
+            } else if (phase == GamePhase.PAUSED) {
+                setPaused(false)
+                return
+            }
+        }
+
+        if (frameInput.restartRequested) {
+            if (phase == GamePhase.DEAD || phase == GamePhase.PAUSED || phase == GamePhase.PLAYING) {
+                startNewRun()
+                return
+            }
+        }
+
+        when (phase) {
+            GamePhase.TITLE -> {
+                titleOrbitAngle += realDt * 0.22f
+                cameraShake = 0f
+                deathFlash = 0f
+                updateAbyssEmbers(realDt)
+                if (frameInput.fireJustPressed || frameInput.jumpRequested) {
+                    startNewRun()
+                }
+                emitHudThrottled(realDt)
+                return
+            }
+            GamePhase.PAUSED -> {
+                audio.updateThreatLoops(0f, 0f, 0f, 0f, 0f, 0f)
+                return
+            }
+            GamePhase.DEAD -> {
+                deathFlash = (deathFlash - realDt * 1.4f).coerceAtLeast(0f)
+                cameraShake = (cameraShake - realDt * 2.5f).coerceAtLeast(0f)
+                updateSparks(realDt * 0.45f)
+                updateAbyssEmbers(realDt * 0.6f)
+                audio.updateThreatLoops(0f, 0f, 0f, 0f, 0f, 0f)
+                if (frameInput.restartRequested) {
+                    startNewRun()
+                }
+                emitHudThrottled(realDt)
+                return
+            }
+            GamePhase.PLAYING -> Unit
+        }
+
+        // Freeze combat while the player picks a wave Perk card
+        if (pendingPerkChoices.isNotEmpty()) {
+            updateAbyssEmbers(realDt * 0.35f)
+            audio.updateThreatLoops(0f, 0f, 0f, 0f, 0f, 0f)
+            emitHudThrottled(realDt)
+            return
+        }
+
+        // Weapon switching
+        if (frameInput.quickSwapWeaponRequested) {
+            quickSwapWeapon()
+        } else if (frameInput.cycleWeaponRequested) {
+            cycleWeapon()
+        } else if (frameInput.selectWeaponIndex >= 0) {
+            selectWeapon(frameInput.selectWeaponIndex)
+        }
+
+        // Real-time slow-mo hitstop on Tier Level-Up (~0.24s)
+        val simScale = if (hitstopRealTimer > 0f) {
+            hitstopRealTimer = (hitstopRealTimer - realDt).coerceAtLeast(0f)
+            0.22f
+        } else {
+            1.0f
+        }
+        val dt = realDt * simScale
+        val enemyDt = if (timeRiftRemaining > 0f) dt * 0.38f else dt
+
+        elapsedSeconds += dt.toDouble()
+
+        // Decay power-up & invulnerability timers
+        if (overdriveRemaining > 0f) overdriveRemaining = (overdriveRemaining - realDt).coerceAtLeast(0f)
+        if (timeRiftRemaining > 0f) timeRiftRemaining = (timeRiftRemaining - realDt).coerceAtLeast(0f)
+        if (wardInvulnTimer > 0f) wardInvulnTimer = (wardInvulnTimer - realDt).coerceAtLeast(0f)
+        powerUpBannerPulse = (powerUpBannerPulse - realDt * 0.72f).coerceAtLeast(0f)
+        novaFlash = (novaFlash - realDt * 2.4f).coerceAtLeast(0f)
+
+        // Decay juice timers
+        cameraShake = (cameraShake - realDt * 3.8f).coerceAtLeast(0f)
+        recoilKick = (recoilKick - realDt * 8.5f).coerceAtLeast(0f)
+        handGlowPulse = (handGlowPulse - realDt * 2.6f).coerceAtLeast(0f)
+        muzzleFlashPulse = (muzzleFlashPulse - realDt * 14.0f).coerceAtLeast(0f)
+        levelUpFlash = (levelUpFlash - realDt * 2.2f).coerceAtLeast(0f)
+        hitMarkerPulse = (hitMarkerPulse - realDt * 5.2f).coerceAtLeast(0f)
+        weakPointPulse = (weakPointPulse - realDt * 4.2f).coerceAtLeast(0f)
+        daggerJumpFlash = (daggerJumpFlash - realDt * 3.0f).coerceAtLeast(0f)
+        shotPulse = (shotPulse - realDt * 8.0f).coerceAtLeast(0f)
+
+        if (hitStreakResetTimer > 0f) {
+            hitStreakResetTimer -= realDt
+            if (hitStreakResetTimer <= 0f) hitStreak = 0
+        }
+        if (comboTimer > 0f) {
+            comboTimer -= realDt
+            if (comboTimer <= 0f) {
+                comboCount = 0
+                comboTimer = 0f
+            }
+        }
+        if (gemChimeTimer > 0f) {
+            gemChimeTimer -= realDt
+            if (gemChimeTimer <= 0f) gemChimeCombo = 0
+        }
+
+        if (elapsedSeconds >= 60.0) {
+            tryUnlockSkin(WeaponSkin.BLOODMOON)
+        }
+
+        updateCameraLook(realDt)
+        updatePlayerPhysics(dt)
+
+        if (playerPos.y < GameConstants.VOID_DEATH_Y) {
+            triggerDeath(DeathReason.VOID, DeathCause.VOID)
+            return
+        }
+
+        updateWeapon(realDt, dt)
+        spawnDirector.update(elapsedSeconds.toFloat()) { kind, angle, dist, count ->
+            spawnWaveEvent(kind, angle, dist, count)
+        }
+        val upcoming = spawnDirector.peekUpcoming(elapsedSeconds.toFloat(), 2.8f)
+        if (upcoming.isNotEmpty()) {
+            incomingAlert = upcoming
+            incomingAlertPulse = (incomingAlertPulse + realDt * 4.5f).coerceAtMost(1f)
+        } else {
+            incomingAlertPulse = (incomingAlertPulse - realDt * 2.5f).coerceAtLeast(0f)
+            if (incomingAlertPulse <= 0.01f) incomingAlert = ""
+        }
+        maybeOfferWavePerk()
+
+        updateTelegraphs(enemyDt)
+        updateDaggers(dt)
+        updateSquids(enemyDt)
+        updateSkulls(skulls1, enemyDt)
+        updateSkulls(skulls2, enemyDt)
+        updateCentipedes(enemyDt)
+        updateSpiders(enemyDt)
+        updateEggs(enemyDt)
+        updateCultists(enemyDt)
+        updateAbominations(enemyDt)
+        updateTendrils(enemyDt)
+        updateEnemyBolts(enemyDt)
+        updatePowerUps(dt)
+        updateGems(dt)
+        updateSparks(dt)
+        updateAbyssEmbers(realDt)
+        updateAudioSpatial()
+
+        emitHudThrottled(realDt)
+    }
+
+    private fun maybeOfferWavePerk() {
+        val wave = spawnDirector.currentWave
+        if (wave > lastPerkWave && wave % 2 == 0) {
+            lastPerkWave = wave
+            pendingPerkChoices = PerkType.entries.shuffled(rng).take(3)
+            input.clearHeldStates()
+            audio.playLevelUpChord(powerTier)
+            emitHud()
+        }
+    }
+
+    private fun updateCameraLook(realDt: Float) {
+        val sens = lookSensitivity
+        val padTurnRate = 2.6f * sens
+        val ySign = if (invertY) -1f else 1f
+        yaw -= frameInput.lookDX * 0.011f * sens
+        pitch -= frameInput.lookDY * 0.011f * sens * ySign
+        yaw -= frameInput.padLookX * padTurnRate * realDt
+        pitch -= frameInput.padLookY * padTurnRate * realDt * ySign
+        pitch = pitch.coerceIn(-1.46f, 1.46f)
+
+        val cosPitch = cos(pitch)
+        lookDir.set(-sin(yaw) * cosPitch, sin(pitch), -cos(yaw) * cosPitch).normalize()
+        forwardFlat.set(-sin(yaw), 0f, -cos(yaw)).normalize()
+        rightFlat.set(cos(yaw), 0f, -sin(yaw)).normalize()
+
+        // Muzzle slightly forward-right of camera matching the diegetic 3D right hand
+        muzzlePos.set(playerPos)
+            .addScaled(lookDir, 0.95f)
+            .addScaled(rightFlat, 0.34f)
+        muzzlePos.y -= 0.16f
+    }
+
+    private fun updatePlayerPhysics(dt: Float) {
+        if (frameInput.jumpRequested) {
+            jumpBufferTimer = 0.12f
+        } else if (jumpBufferTimer > 0f) {
+            jumpBufferTimer -= dt
+        }
+
+        if (grounded) {
+            coyoteTimer = 0.085f
+        } else if (coyoteTimer > 0f) {
+            coyoteTimer -= dt
+        }
+
+        // Wish direction on XZ plane
+        wishDir.set(
+            rightFlat.x * frameInput.moveX + forwardFlat.x * frameInput.moveZ,
+            0f,
+            rightFlat.z * frameInput.moveX + forwardFlat.z * frameInput.moveZ
+        )
+        val wishMag = wishDir.length()
+        if (wishMag > 1e-4f) {
+            wishDir.x /= wishMag
+            wishDir.z /= wishMag
+        }
+        val speedMult = 1f + perkCount(PerkType.STRAFE_PHANTOM) * 0.22f
+        val wishSpeed = wishMag.coerceAtMost(1f) * 11.4f * speedMult
+
+        if (grounded) {
+            // Quake ground friction
+            val speed = hypot(playerVel.x, playerVel.z)
+            if (speed > 0.01f) {
+                val drop = speed.coerceAtLeast(3.8f) * 7.8f * dt
+                val nextSpeed = (speed - drop).coerceAtLeast(0f) / speed
+                playerVel.x *= nextSpeed
+                playerVel.z *= nextSpeed
+            }
+            // Quake ground accelerate
+            accelerate(wishDir.x, wishDir.z, wishSpeed, 11.5f, dt)
+        } else {
+            // Authentic Quake AirAccelerate (allows air-strafing & strafe-jumping!)
+            accelerate(wishDir.x, wishDir.z, wishSpeed.coerceAtMost(2.8f), 14.2f, dt)
+            playerVel.y -= 24.0f * dt
+        }
+
+        // Jump buffer + coyote time
+        if (jumpBufferTimer > 0f && coyoteTimer > 0f) {
+            playerVel.y = 9.4f
+            grounded = false
+            jumpBufferTimer = 0f
+            coyoteTimer = 0f
+        }
+
+        playerPos.x += playerVel.x * dt
+        playerPos.y += playerVel.y * dt
+        playerPos.z += playerVel.z * dt
+
+        // Arena disk collision
+        val distXZSq = playerPos.x * playerPos.x + playerPos.z * playerPos.z
+        val onDisk = distXZSq <= (GameConstants.ARENA_RADIUS + 0.35f) * (GameConstants.ARENA_RADIUS + 0.35f)
+        if (onDisk && playerPos.y <= GameConstants.PLAYER_EYE_HEIGHT && playerVel.y <= 0f &&
+            playerPos.y >= GameConstants.PLAYER_EYE_HEIGHT - 1.35f
+        ) {
+            playerPos.y = GameConstants.PLAYER_EYE_HEIGHT
+            playerVel.y = 0f
+            grounded = true
+        } else if (!onDisk || playerPos.y > GameConstants.PLAYER_EYE_HEIGHT + 0.05f) {
+            grounded = false
+        }
+
+        // Low cover pillar collisions (horizontal slide + standable top surface)
+        val feetY = playerPos.y - GameConstants.PLAYER_EYE_HEIGHT
+        for (p in GameConstants.ARENA_PILLARS) {
+            val dx = playerPos.x - p.x
+            val dz = playerPos.z - p.z
+            val dSq = dx * dx + dz * dz
+            val standR = p.radius + 0.35f
+            if (dSq <= standR * standR && playerVel.y <= 0f &&
+                feetY >= p.height - 0.55f && feetY <= p.height + 0.16f
+            ) {
+                playerPos.y = p.height + GameConstants.PLAYER_EYE_HEIGHT
+                playerVel.y = 0f
+                grounded = true
+                continue
+            }
+            val blockR = p.radius + 0.54f
+            if (feetY < p.height - 0.16f && dSq < blockR * blockR) {
+                val dist = sqrt(dSq).coerceAtLeast(1e-4f)
+                val nx = dx / dist
+                val nz = dz / dist
+                playerPos.x = p.x + nx * blockR
+                playerPos.z = p.z + nz * blockR
+                val vn = playerVel.x * nx + playerVel.z * nz
+                if (vn < 0f) {
+                    playerVel.x -= vn * nx
+                    playerVel.z -= vn * nz
+                }
+            }
+        }
+    }
+
+    private fun accelerate(wx: Float, wz: Float, wishSpeed: Float, accel: Float, dt: Float) {
+        val currentSpeed = playerVel.x * wx + playerVel.z * wz
+        val addSpeed = wishSpeed - currentSpeed
+        if (addSpeed <= 0f) return
+        var accelSpeed = accel * wishSpeed * dt
+        if (accelSpeed > addSpeed) accelSpeed = addSpeed
+        playerVel.x += wx * accelSpeed
+        playerVel.z += wz * accelSpeed
+    }
+
+    private fun updateWeapon(realDt: Float, dt: Float) {
+        val quickMult = 1f + perkCount(PerkType.QUICKFIRE_SIGIL) * 0.30f
+        val overdriveMult = if (overdriveRemaining > 0f) 2.0f else 1.0f
+        val rateMult = quickMult * overdriveMult
+
+        shotgunCooldown = (shotgunCooldown - realDt * rateMult).coerceAtLeast(0f)
+        homingCooldown = (homingCooldown - realDt * rateMult).coerceAtLeast(0f)
+        gemMagnetLockout = (gemMagnetLockout - realDt).coerceAtLeast(0f)
+
+        // Check Homing lock status for subtle crosshair feedback
+        isHomingTargetLocked = powerTier >= 3 && homingCharges > 0 && findHomingTarget(tmpTarget)
+
+        val autoFireActive = autoFireTouch && input.lastInputWasTouch && pendingPerkChoices.isEmpty()
+        val effectiveFireHeld = frameInput.fireHeld || autoFireActive
+        val effectiveFireJustPressed = frameInput.fireJustPressed
+
+        // Any manual LPM / FIRE usage immediately cancels gem magnetization!
+        if (effectiveFireJustPressed || frameInput.fireHeld) {
+            val lockoutBase = if (perkCount(PerkType.BLOOD_MAGNET) > 0) 0.14f else 0.22f
+            gemMagnetLockout = lockoutBase
+        }
+
+        val dmgMult = 1f + perkCount(PerkType.PIERCING_SIGIL) * 0.35f
+
+        when (activeWeapon) {
+            WeaponMode.DAGGERS -> {
+                if (effectiveFireJustPressed) {
+                    fireHoldTime = 0f
+                    sprayAccumulator = 0f
+                    if (shotgunCooldown <= 0f) {
+                        fireShotgun(dmgMult)
+                        shotgunCooldown = if (overdriveRemaining > 0f) 0.08f else 0.21f
+                    }
+                }
+                if (effectiveFireHeld) {
+                    fireHoldTime += realDt
+                    if (fireHoldTime > 0.11f || autoFireActive) {
+                        val sprayRate = when (powerTier) {
+                            1, 2 -> 20f
+                            3 -> 40f
+                            else -> 100f
+                        } * rateMult
+                        sprayAccumulator += dt * sprayRate
+                        var spawnedThisFrame = 0
+                        val maxPerFrame = 8
+                        while (sprayAccumulator >= 1f && spawnedThisFrame < maxPerFrame) {
+                            sprayAccumulator -= 1f
+                            fireSprayDagger(dmgMult)
+                            spawnedThisFrame++
+                        }
+                        if (sprayAccumulator > 3f) sprayAccumulator = 0f
+                    }
+                } else {
+                    fireHoldTime = 0f
+                    sprayAccumulator = 0f
+                }
+            }
+            WeaponMode.VOID_LANCE -> {
+                if ((effectiveFireJustPressed || effectiveFireHeld) && shotgunCooldown <= 0f) {
+                    fireVoidLance(dmgMult)
+                    shotgunCooldown = if (overdriveRemaining > 0f) 0.14f else 0.32f
+                }
+            }
+            WeaponMode.REAPER_SCYTHE -> {
+                if ((effectiveFireJustPressed || effectiveFireHeld) && shotgunCooldown <= 0f) {
+                    fireReaperScythe(dmgMult)
+                    shotgunCooldown = if (overdriveRemaining > 0f) 0.16f else 0.36f
+                }
+            }
+        }
+
+        // Homing shot (Tier 3+)
+        if (powerTier >= 3 && homingCharges > 0 &&
+            (frameInput.homingJustPressed || (frameInput.homingHeld && homingCooldown <= 0f))
+        ) {
+            if (homingCooldown <= 0f) {
+                fireHomingDagger(dmgMult)
+                homingCooldown = 0.085f
+            }
+        }
+    }
+
+    private fun fireVoidLance(dmgMult: Float) {
+        val pierce = 5 + perkCount(PerkType.PIERCING_SIGIL) * 2
+        spawnDagger(
+            lookDir.x, lookDir.y, lookDir.z,
+            speed = 88f,
+            damage = (5.8f + powerTier * 1.4f) * dmgMult,
+            isHoming = false,
+            forceLight = true,
+            weaponKind = WeaponMode.VOID_LANCE,
+            pierceLeft = pierce,
+            hitRadius = 0.65f
+        )
+        audio.playShotgunShot(powerTier.coerceAtLeast(2))
+        haptics?.shotgunKick()
+        recoilKick = 0.72f
+        cameraShake = (cameraShake + 0.22f).coerceAtMost(0.85f)
+        handGlowPulse = 0.9f
+        muzzleFlashPulse = 0.95f
+        shotPulse = 1.0f
+
+        // Downward lance thrust jump
+        val dotDown = -lookDir.y
+        if (dotDown > 0.42f) {
+            val jumpMult = 1f + perkCount(PerkType.STRAFE_PHANTOM) * 0.18f
+            val upwardBoost = (13.2f + dotDown * 4.8f) * jumpMult
+            playerVel.y = playerVel.y.coerceAtLeast(0f) + upwardBoost
+            playerVel.x -= lookDir.x * 12.5f
+            playerVel.z -= lookDir.z * 12.5f
+            grounded = false
+            coyoteTimer = 0f
+            daggerJumpFlash = 1.0f
+            haptics?.daggerJump()
+            spawnBurst(playerPos.x, playerPos.y - 1.6f, playerPos.z, 10, 0.25f, 0.9f, 1.0f, 7f)
+        }
+    }
+
+    private fun fireReaperScythe(dmgMult: Float) {
+        val pierce = 8 + perkCount(PerkType.PIERCING_SIGIL) * 2
+        val blades = if (powerTier >= 3) 2 else 1
+        for (i in 0 until blades) {
+            val spread = if (blades == 2) (i - 0.5f) * 0.22f else 0f
+            spawnDagger(
+                lookDir.x + rightFlat.x * spread,
+                lookDir.y,
+                lookDir.z + rightFlat.z * spread,
+                speed = 38f,
+                damage = (3.4f + powerTier * 0.8f) * dmgMult,
+                isHoming = false,
+                forceLight = true,
+                weaponKind = WeaponMode.REAPER_SCYTHE,
+                pierceLeft = pierce,
+                hitRadius = 1.9f
+            )
+        }
+        audio.playHomingShot()
+        haptics?.shotgunKick()
+        recoilKick = 0.58f
+        cameraShake = (cameraShake + 0.18f).coerceAtMost(0.85f)
+        handGlowPulse = 0.85f
+        muzzleFlashPulse = 0.8f
+        shotPulse = 0.9f
+    }
+
+    private fun fireShotgun(dmgMult: Float) {
+        val pelletCount = when (powerTier) {
+            1 -> 10
+            2 -> 20
+            3 -> 40
+            else -> 60
+        }
+        val spread = 0.16f + (powerTier - 1) * 0.015f
+        for (i in 0 until pelletCount) {
+            val sx = (rng.nextFloat() * 2f - 1f) * spread
+            val sy = (rng.nextFloat() * 2f - 1f) * spread * 0.85f
+            val dirX = lookDir.x + rightFlat.x * sx
+            val dirY = lookDir.y + sy
+            val dirZ = lookDir.z + rightFlat.z * sx
+            spawnDagger(
+                dirX, dirY, dirZ,
+                speed = 58f,
+                damage = 1.65f * dmgMult,
+                isHoming = false,
+                forceLight = (i == 0 || i % 10 == 0)
+            )
+        }
+
+        audio.playShotgunShot(powerTier)
+        haptics?.shotgunKick()
+        recoilKick = 0.9f
+        cameraShake = (cameraShake + 0.34f).coerceAtMost(0.85f)
+        handGlowPulse = 0.8f
+        muzzleFlashPulse = 1.0f
+        shotPulse = 1.0f
+
+        // Dagger Jump: firing Shotgun downward (dot(lookDir, down) > 0.42)
+        val dotDown = -lookDir.y
+        if (dotDown > 0.42f) {
+            val jumpMult = 1f + perkCount(PerkType.STRAFE_PHANTOM) * 0.18f
+            val upwardBoost = (11.8f + dotDown * 4.5f) * jumpMult
+            playerVel.y = playerVel.y.coerceAtLeast(0f) + upwardBoost
+            playerVel.x -= lookDir.x * 11.5f
+            playerVel.z -= lookDir.z * 11.5f
+            grounded = false
+            coyoteTimer = 0f
+            daggerJumpFlash = 1.0f
+            cameraShake = (cameraShake + 0.25f).coerceAtMost(1.0f)
+            haptics?.daggerJump()
+            spawnBurst(playerPos.x, playerPos.y - 1.6f, playerPos.z, 12, 1f, 0.55f, 0.1f, 7f)
+        }
+
+        // Physical radial push on nearby lying gems in front cone
+        for (gem in gems) {
+            if (!gem.active) continue
+            val dx = gem.pos.x - playerPos.x
+            val dy = gem.pos.y - playerPos.y
+            val dz = gem.pos.z - playerPos.z
+            val distSq = dx * dx + dy * dy + dz * dz
+            if (distSq < 11f * 11f && distSq > 0.01f) {
+                val dist = sqrt(distSq)
+                val nx = dx / dist; val ny = dy / dist; val nz = dz / dist
+                val dotFwd = nx * lookDir.x + ny * lookDir.y + nz * lookDir.z
+                if (dotFwd > 0.25f || dist < 3.6f) {
+                    val push = (1f - dist / 11f) * 14.5f
+                    gem.vel.x += nx * push
+                    gem.vel.y += 3.2f + (1f - dist / 11f) * 3.0f
+                    gem.vel.z += nz * push
+                    gem.grounded = false
+                }
+            }
+        }
+    }
+
+    private fun fireSprayDagger(dmgMult: Float) {
+        val spread = when (powerTier) {
+            1 -> 0.022f
+            2 -> 0.024f
+            3 -> 0.032f
+            else -> 0.045f
+        }
+        val sx = (rng.nextFloat() * 2f - 1f) * spread
+        val sy = (rng.nextFloat() * 2f - 1f) * spread
+        // Budget dynamic point lights: ~20% of normal spray daggers emit light
+        spraySpawnCounter++
+        val emitLight = (spraySpawnCounter % 5 == 0)
+        spawnDagger(
+            lookDir.x + rightFlat.x * sx,
+            lookDir.y + sy,
+            lookDir.z + rightFlat.z * sx,
+            speed = 64f,
+            damage = 1.0f * dmgMult,
+            isHoming = false,
+            forceLight = emitLight
+        )
+        if (powerTier < 4 || spraySpawnCounter % 2 == 0) {
+            audio.playSprayShot(powerTier)
+        }
+        recoilKick = (recoilKick + 0.16f).coerceAtMost(0.45f)
+        muzzleFlashPulse = (muzzleFlashPulse + 0.48f).coerceAtMost(0.75f)
+        shotPulse = 0.55f
+    }
+
+    private fun fireHomingDagger(dmgMult: Float) {
+        homingCharges--
+        val emitLight = true
+        spawnDagger(
+            lookDir.x + (rng.nextFloat() - 0.5f) * 0.25f,
+            lookDir.y + 0.16f,
+            lookDir.z + (rng.nextFloat() - 0.5f) * 0.25f,
+            speed = 46f,
+            damage = 3.2f * dmgMult,
+            isHoming = true,
+            forceLight = emitLight
+        )
+        audio.playHomingShot()
+        haptics?.homingShot()
+        recoilKick = 0.4f
+        handGlowPulse = 0.7f
+        muzzleFlashPulse = 0.85f
+        shotPulse = 0.8f
+    }
+
+    private fun spawnDagger(
+        dx: Float, dy: Float, dz: Float,
+        speed: Float, damage: Float,
+        isHoming: Boolean, forceLight: Boolean,
+        weaponKind: WeaponMode = WeaponMode.DAGGERS,
+        pierceLeft: Int = 0,
+        hitRadius: Float = 0.35f
+    ) {
+        val d = daggers[daggerCursor]
+        daggerCursor = (daggerCursor + 1) % daggers.size
+        d.active = true
+        d.isHoming = isHoming
+        d.emitLight = forceLight
+        d.weaponKind = weaponKind
+        d.pierceLeft = pierceLeft
+        d.hitRadius = hitRadius
+        d.damage = damage
+        d.life = when {
+            isHoming -> 3.2f
+            weaponKind == WeaponMode.REAPER_SCYTHE -> 1.15f
+            weaponKind == WeaponMode.VOID_LANCE -> 1.65f
+            else -> 1.55f
+        }
+        d.pos.set(muzzlePos)
+        d.prevPos.set(muzzlePos)
+        val inv = 1f / sqrt(dx * dx + dy * dy + dz * dz).coerceAtLeast(1e-5f)
+        d.vel.set(dx * inv * speed, dy * inv * speed, dz * inv * speed)
+        d.yaw = atan2(-d.vel.x, -d.vel.z)
+        d.pitch = atan2(d.vel.y, hypot(d.vel.x, d.vel.z))
+    }
+
+    private fun findHomingTarget(out: Vec3): Boolean {
+        var found = false
+        var bestDistSq = Float.MAX_VALUE
+
+        for (sq in squids) {
+            if (!sq.active) continue
+            val dSq = playerPos.distanceSqTo(sq.crystalWorld)
+            if (dSq < bestDistSq) {
+                bestDistSq = dSq
+                out.set(sq.crystalWorld)
+                found = true
+            }
+        }
+        for (sk in skulls2) {
+            if (!sk.active) continue
+            val dSq = playerPos.distanceSqTo(sk.pos)
+            if (dSq < bestDistSq) {
+                bestDistSq = dSq
+                out.set(sk.pos)
+                found = true
+            }
+        }
+        for (sk in skulls1) {
+            if (!sk.active) continue
+            val dSq = playerPos.distanceSqTo(sk.pos)
+            if (dSq < bestDistSq) {
+                bestDistSq = dSq
+                out.set(sk.pos)
+                found = true
+            }
+        }
+        // Homing prioritizes gem-bearing centipede/gigapede segments (Devil Daggers v3.2 feel)
+        var foundGemSeg = false
+        for (c in centipedes) {
+            if (!c.active) continue
+            for (seg in c.segments) {
+                if (!seg.active || !seg.hasGem) continue
+                val dSq = playerPos.distanceSqTo(seg.pos)
+                if (dSq < bestDistSq) {
+                    bestDistSq = dSq
+                    out.set(seg.pos)
+                    found = true
+                    foundGemSeg = true
+                }
+            }
+        }
+        if (!foundGemSeg) {
+            for (c in centipedes) {
+                if (!c.active) continue
+                for (seg in c.segments) {
+                    if (!seg.active) continue
+                    val dSq = playerPos.distanceSqTo(seg.pos)
+                    if (dSq < bestDistSq) {
+                        bestDistSq = dSq
+                        out.set(seg.pos)
+                        found = true
+                    }
+                }
+            }
+        }
+        for (sp in spiders) {
+            if (!sp.active) continue
+            val dSq = playerPos.distanceSqTo(sp.pos)
+            if (dSq < bestDistSq) {
+                bestDistSq = dSq
+                out.set(sp.pos)
+                found = true
+            }
+        }
+        for (e in eggs) {
+            if (!e.active) continue
+            val dSq = playerPos.distanceSqTo(e.pos)
+            if (dSq < bestDistSq) {
+                bestDistSq = dSq
+                out.set(e.pos)
+                found = true
+            }
+        }
+        for (ab in abominations) {
+            if (!ab.active) continue
+            val dSq = playerPos.distanceSqTo(ab.pos)
+            if (dSq < bestDistSq) {
+                bestDistSq = dSq
+                out.set(ab.pos)
+                found = true
+            }
+        }
+        for (cu in cultists) {
+            if (!cu.active) continue
+            val dSq = playerPos.distanceSqTo(cu.pos)
+            if (dSq < bestDistSq) {
+                bestDistSq = dSq
+                out.set(cu.pos)
+                found = true
+            }
+        }
+        return found
+    }
+
+    private fun updateDaggers(dt: Float) {
+        for (d in daggers) {
+            if (!d.active) continue
+            d.life -= dt
+            if (d.life <= 0f) {
+                d.active = false
+                continue
+            }
+
+            if (d.isHoming && findHomingTarget(tmpTarget)) {
+                val tx = tmpTarget.x - d.pos.x
+                val ty = tmpTarget.y - d.pos.y
+                val tz = tmpTarget.z - d.pos.z
+                val dist = sqrt(tx * tx + ty * ty + tz * tz).coerceAtLeast(0.01f)
+                val steer = 11.5f * dt
+                val desiredX = (tx / dist) * 48f
+                val desiredY = (ty / dist) * 48f
+                val desiredZ = (tz / dist) * 48f
+                d.vel.x += (desiredX - d.vel.x) * steer.coerceAtMost(1f)
+                d.vel.y += (desiredY - d.vel.y) * steer.coerceAtMost(1f)
+                d.vel.z += (desiredZ - d.vel.z) * steer.coerceAtMost(1f)
+                d.yaw = atan2(-d.vel.x, -d.vel.z)
+                d.pitch = atan2(d.vel.y, hypot(d.vel.x, d.vel.z))
+            }
+
+            d.prevPos.set(d.pos)
+            d.pos.addScaled(d.vel, dt)
+
+            // Floor impact spark
+            if (d.pos.y < 0.02f &&
+                d.pos.x * d.pos.x + d.pos.z * d.pos.z <= GameConstants.ARENA_RADIUS * GameConstants.ARENA_RADIUS
+            ) {
+                spawnBurst(d.pos.x, 0.08f, d.pos.z, 2, 1f, 0.45f, 0.1f, 3.5f)
+                d.active = false
+                continue
+            }
+
+            // Low cover pillar impact spark
+            var hitPillar = false
+            for (p in GameConstants.ARENA_PILLARS) {
+                if (d.pos.y <= p.height && d.pos.y >= 0f) {
+                    val pdx = d.pos.x - p.x
+                    val pdz = d.pos.z - p.z
+                    val pr = p.radius + 0.15f
+                    if (pdx * pdx + pdz * pdz <= pr * pr) {
+                        spawnBurst(d.pos.x, d.pos.y, d.pos.z, 3, activeSkin.r, activeSkin.g, activeSkin.b, 5.2f)
+                        d.active = false
+                        hitPillar = true
+                        break
+                    }
+                }
+            }
+            if (hitPillar) continue
+
+            if (checkDaggerCollisions(d)) {
+                d.active = false
+            }
+        }
+    }
+
+    private fun consumeHitOrPierce(d: DaggerEntity): Boolean {
+        if (d.pierceLeft > 0) {
+            d.pierceLeft--
+            return false
+        }
+        return true
+    }
+
+    private fun onHomingKillRefund(d: DaggerEntity) {
+        if (d.isHoming && perkCount(PerkType.ELDRITCH_CAPACITOR) > 0 && powerTier >= 3) {
+            homingCharges++
+        }
+    }
+
+    private fun checkDaggerCollisions(d: DaggerEntity): Boolean {
+        val ax = d.prevPos.x; val ay = d.prevPos.y; val az = d.prevPos.z
+        val bx = d.pos.x; val by = d.pos.y; val bz = d.pos.z
+        val extraR = d.hitRadius - 0.35f
+
+        // 0. Reaper Scythe slices incoming enemy eldritch bolts out of the air!
+        if (d.weaponKind == WeaponMode.REAPER_SCYTHE) {
+            for (eb in enemyBolts) {
+                if (!eb.active) continue
+                val bDistSq = Vec3.segmentToPointDistSq(ax, ay, az, bx, by, bz, eb.pos.x, eb.pos.y, eb.pos.z)
+                val r = eb.radius + d.hitRadius
+                if (bDistSq <= r * r) {
+                    eb.active = false
+                    spawnBurst(eb.pos.x, eb.pos.y, eb.pos.z, 5, 0.25f, 0.95f, 0.85f, 6f)
+                }
+            }
+        }
+
+        // 1. Squids: weak-point crystal vs armored body deflection!
+        for (sq in squids) {
+            if (!sq.active) continue
+            val cRad = sq.crystalRadius + extraR
+            val cDistSq = Vec3.segmentToPointDistSq(ax, ay, az, bx, by, bz, sq.crystalWorld.x, sq.crystalWorld.y, sq.crystalWorld.z)
+            if (cDistSq <= cRad * cRad) {
+                sq.hp -= d.damage
+                sq.hitFlash = 1.0f
+                weakPointPulse = 1.0f
+                registerHit(sq.crystalWorld.x, sq.crystalWorld.y, sq.crystalWorld.z, isWeak = true)
+                if (sq.hp <= 0f) {
+                    sq.active = false
+                    totalKills++
+                    squidKills++
+                    registerKill(heavy = true, hitstopSec = 0.030f)
+                    onHomingKillRefund(d)
+                    cameraShake = (cameraShake + 0.55f).coerceAtMost(1.0f)
+                    haptics?.enemyKill(heavy = true)
+                    audio.playEnemyDeath(sq.pos.x, sq.pos.y, sq.pos.z, heavy = true)
+                    spawnBurst(sq.pos.x, sq.pos.y + 0.8f, sq.pos.z, 24, 1f, 0.25f, 0.1f, 12f)
+                    dropGems(sq.pos.x, sq.pos.y + 0.8f, sq.pos.z, 3)
+                    maybeDropPowerUp(sq.pos.x, sq.pos.y + 0.8f, sq.pos.z, chance = 0.28f)
+                }
+                if (consumeHitOrPierce(d)) return true
+            }
+            val bDistSq = Vec3.segmentToPointDistSq(ax, ay, az, bx, by, bz, sq.pos.x, sq.pos.y + 0.5f, sq.pos.z)
+            if (bDistSq <= sq.bodyRadius * sq.bodyRadius && d.weaponKind == WeaponMode.DAGGERS) {
+                audio.playEnemyDeflect(bx, by, bz)
+                spawnBurst(bx, by, bz, 4, 0.72f, 0.82f, 0.94f, 6.5f)
+                return true
+            }
+        }
+
+        // 1b. Lovecraftian Elder Eye Abominations (high HP, drops guaranteed Power-Up + 5 gems!)
+        for (ab in abominations) {
+            if (!ab.active) continue
+            val r = ab.radius + extraR
+            val dSq = Vec3.segmentToPointDistSq(ax, ay, az, bx, by, bz, ab.pos.x, ab.pos.y, ab.pos.z)
+            if (dSq <= r * r) {
+                ab.hp -= d.damage
+                ab.hitFlash = 1.0f
+                weakPointPulse = 0.8f
+                registerHit(ab.pos.x, ab.pos.y, ab.pos.z, isWeak = true)
+                if (ab.hp <= 0f) {
+                    ab.active = false
+                    totalKills++
+                    abominationKills++
+                    registerKill(heavy = true, hitstopSec = 0.044f)
+                    tryUnlockSkin(WeaponSkin.VERDANT)
+                    onHomingKillRefund(d)
+                    cameraShake = (cameraShake + 0.72f).coerceAtMost(1.0f)
+                    haptics?.enemyKill(heavy = true)
+                    audio.playEnemyDeath(ab.pos.x, ab.pos.y, ab.pos.z, heavy = true)
+                    spawnBurst(ab.pos.x, ab.pos.y, ab.pos.z, 32, 0.85f, 0.12f, 0.95f, 14f)
+                    dropGems(ab.pos.x, ab.pos.y, ab.pos.z, 5)
+                    spawnPowerUp(ab.pos.x, ab.pos.y, ab.pos.z)
+                }
+                if (consumeHitOrPierce(d)) return true
+            }
+        }
+
+        // 1c. Eldritch Acolytes (Cultists)
+        for (cu in cultists) {
+            if (!cu.active) continue
+            val r = cu.radius + extraR
+            val dSq = Vec3.segmentToPointDistSq(ax, ay, az, bx, by, bz, cu.pos.x, cu.pos.y, cu.pos.z)
+            if (dSq <= r * r) {
+                cu.hp -= d.damage
+                cu.hitFlash = 1.0f
+                registerHit(cu.pos.x, cu.pos.y, cu.pos.z, isWeak = false)
+                if (cu.hp <= 0f) {
+                    cu.active = false
+                    totalKills++
+                    cultistKills++
+                    registerKill(heavy = false, hitstopSec = 0.010f)
+                    onHomingKillRefund(d)
+                    haptics?.enemyKill(heavy = false)
+                    audio.playEnemyDeath(cu.pos.x, cu.pos.y, cu.pos.z, heavy = false)
+                    spawnBurst(cu.pos.x, cu.pos.y, cu.pos.z, 14, 0.18f, 0.95f, 0.65f, 8.5f)
+                    dropGems(cu.pos.x, cu.pos.y, cu.pos.z, 2)
+                    maybeDropPowerUp(cu.pos.x, cu.pos.y, cu.pos.z, chance = 0.12f)
+                }
+                if (consumeHitOrPierce(d)) return true
+            }
+        }
+
+        // 1d. Void Tendrils erupting from floor
+        for (td in tendrils) {
+            if (!td.active || td.height < 0.6f) continue
+            val r = 0.72f + extraR
+            val dSq = Vec3.segmentToPointDistSq(ax, ay, az, bx, by, bz, td.x, td.height * 0.5f, td.z)
+            if (dSq <= r * r) {
+                td.hp -= d.damage
+                td.hitFlash = 1.0f
+                registerHit(td.x, td.height * 0.6f, td.z, isWeak = false)
+                if (td.hp <= 0f) {
+                    td.active = false
+                    totalKills++
+                    tendrilKills++
+                    registerKill(heavy = false)
+                    onHomingKillRefund(d)
+                    audio.playEnemyDeath(td.x, 1.0f, td.z, heavy = false)
+                    spawnBurst(td.x, 1.0f, td.z, 10, 0.55f, 0.1f, 0.95f, 7f)
+                    dropGems(td.x, 1.0f, td.z, 1)
+                }
+                if (consumeHitOrPierce(d)) return true
+            }
+        }
+
+        // 2. Skull II
+        for (sk in skulls2) {
+            if (!sk.active) continue
+            val r = sk.radius + extraR
+            val dSq = Vec3.segmentToPointDistSq(ax, ay, az, bx, by, bz, sk.pos.x, sk.pos.y, sk.pos.z)
+            if (dSq <= r * r) {
+                sk.hp -= d.damage
+                sk.hitFlash = 1f
+                registerHit(sk.pos.x, sk.pos.y, sk.pos.z, isWeak = false)
+                if (sk.hp <= 0f) {
+                    sk.active = false
+                    totalKills++
+                    skull2Kills++
+                    registerKill(heavy = false, hitstopSec = 0.008f)
+                    onHomingKillRefund(d)
+                    haptics?.enemyKill(heavy = false)
+                    audio.playEnemyDeath(sk.pos.x, sk.pos.y, sk.pos.z, heavy = false)
+                    spawnBurst(sk.pos.x, sk.pos.y, sk.pos.z, 12, 1f, 0.35f, 0.1f, 8f)
+                    dropGems(sk.pos.x, sk.pos.y, sk.pos.z, 1)
+                    maybeDropPowerUp(sk.pos.x, sk.pos.y, sk.pos.z, chance = 0.04f)
+                }
+                if (consumeHitOrPierce(d)) return true
+            }
+        }
+
+        // 3. Skull I
+        for (sk in skulls1) {
+            if (!sk.active) continue
+            val r = sk.radius + extraR
+            val dSq = Vec3.segmentToPointDistSq(ax, ay, az, bx, by, bz, sk.pos.x, sk.pos.y, sk.pos.z)
+            if (dSq <= r * r) {
+                sk.hp -= d.damage
+                sk.hitFlash = 1f
+                registerHit(sk.pos.x, sk.pos.y, sk.pos.z, isWeak = false)
+                if (sk.hp <= 0f) {
+                    sk.active = false
+                    totalKills++
+                    skull1Kills++
+                    registerKill(heavy = false)
+                    onHomingKillRefund(d)
+                    audio.playEnemyDeath(sk.pos.x, sk.pos.y, sk.pos.z, heavy = false)
+                    spawnBurst(sk.pos.x, sk.pos.y, sk.pos.z, 8, 0.95f, 0.85f, 0.65f, 6.5f)
+                }
+                if (consumeHitOrPierce(d)) return true
+            }
+        }
+
+        // 4. Centipede / Gigapede independent segments (knockback, crunch, shatter & mid-body split!)
+        for (c in centipedes) {
+            if (!c.active) continue
+            val segRadius = (if (c.isGigapede) 1.18f else 0.90f) + extraR
+            for (i in c.segments.indices) {
+                val seg = c.segments[i]
+                if (!seg.active) continue
+                val dSq = Vec3.segmentToPointDistSq(ax, ay, az, bx, by, bz, seg.pos.x, seg.pos.y, seg.pos.z)
+                if (dSq <= segRadius * segRadius) {
+                    seg.hp -= d.damage
+                    seg.hitFlash = 1f
+                    registerHit(seg.pos.x, seg.pos.y, seg.pos.z, isWeak = seg.hasGem)
+
+                    // Physical knockback along incoming projectile direction
+                    val vLen = hypot(d.vel.x, d.vel.z).coerceAtLeast(1e-3f)
+                    val pushScale = when (d.weaponKind) {
+                        WeaponMode.VOID_LANCE -> 6.8f
+                        WeaponMode.REAPER_SCYTHE -> 5.6f
+                        WeaponMode.DAGGERS -> if (d.damage > 1.4f) 3.4f else 1.25f
+                    } * (if (c.isGigapede) 0.72f else 1.0f)
+                    c.knockX = (c.knockX + (d.vel.x / vLen) * pushScale).coerceIn(-11f, 11f)
+                    c.knockZ = (c.knockZ + (d.vel.z / vLen) * pushScale).coerceIn(-11f, 11f)
+
+                    audio.playArmorCrunch(seg.pos.x, seg.pos.y, seg.pos.z, heavy = c.isGigapede)
+                    haptics?.armorHit()
+
+                    if (seg.hp <= 0f) {
+                        seg.active = false
+                        val hadGem = seg.hasGem
+                        seg.hasGem = false
+                        c.livingSegments--
+                        if (hadGem) {
+                            audio.playGemShatter(seg.pos.x, seg.pos.y, seg.pos.z)
+                            haptics?.gemCrack()
+                            spawnBurst(seg.pos.x, seg.pos.y, seg.pos.z, 14, if (c.isGigapede) 1f else 1f, if (c.isGigapede) 0.75f else 0.18f, 0.14f, 9.5f)
+                            dropGems(seg.pos.x, seg.pos.y, seg.pos.z, if (c.isGigapede) 2 else 1)
+                        } else {
+                            audio.playEnemyDeath(seg.pos.x, seg.pos.y, seg.pos.z, heavy = false)
+                            spawnBurst(seg.pos.x, seg.pos.y, seg.pos.z, 10, 0.75f, 0.65f, 0.55f, 7.5f)
+                        }
+
+                        // Try splitting the living worm cleanly into two independent fragments!
+                        trySplitCentipede(c, i)
+
+                        if (c.livingSegments <= 0) {
+                            c.active = false
+                            totalKills++
+                            if (c.isGigapede) {
+                                gigapedeKills++
+                                registerKill(heavy = true, hitstopSec = 0.052f)
+                                tryUnlockSkin(WeaponSkin.SOLARIS)
+                                onHomingKillRefund(d)
+                                cameraShake = (cameraShake + 0.65f).coerceAtMost(1.0f)
+                                haptics?.enemyKill(heavy = true)
+                                spawnPowerUp(seg.pos.x, seg.pos.y, seg.pos.z)
+                            } else {
+                                centipedeKills++
+                                registerKill(heavy = true, hitstopSec = 0.032f)
+                                onHomingKillRefund(d)
+                                maybeDropPowerUp(seg.pos.x, seg.pos.y, seg.pos.z, chance = 0.45f)
+                            }
+                        }
+                    }
+                    if (consumeHitOrPierce(d)) return true
+                }
+            }
+        }
+
+        // 5. Spiders (refund stolen gems on death!)
+        for (sp in spiders) {
+            if (!sp.active) continue
+            val r = sp.radius + extraR
+            val dSq = Vec3.segmentToPointDistSq(ax, ay, az, bx, by, bz, sp.pos.x, sp.pos.y, sp.pos.z)
+            if (dSq <= r * r) {
+                sp.hp -= d.damage
+                sp.hitFlash = 1f
+                registerHit(sp.pos.x, sp.pos.y, sp.pos.z, isWeak = false)
+                if (sp.hp <= 0f) {
+                    sp.active = false
+                    totalKills++
+                    spiderKills++
+                    registerKill(heavy = false)
+                    onHomingKillRefund(d)
+                    haptics?.enemyKill(heavy = false)
+                    releaseSpiderClaim(sp)
+                    audio.playEnemyDeath(sp.pos.x, sp.pos.y, sp.pos.z, heavy = false)
+                    spawnBurst(sp.pos.x, sp.pos.y, sp.pos.z, 10, 0.85f, 0.1f, 0.9f, 7f)
+                    if (sp.carriedGems > 0) {
+                        dropGems(sp.pos.x, sp.pos.y + 0.5f, sp.pos.z, sp.carriedGems)
+                        sp.carriedGems = 0
+                    }
+                }
+                if (consumeHitOrPierce(d)) return true
+            }
+        }
+
+        // 6. Spider Eggs
+        for (e in eggs) {
+            if (!e.active) continue
+            val r = 0.78f + extraR
+            val dSq = Vec3.segmentToPointDistSq(ax, ay, az, bx, by, bz, e.pos.x, e.pos.y, e.pos.z)
+            if (dSq <= r * r) {
+                e.hp -= d.damage
+                e.hitFlash = 1f
+                registerHit(e.pos.x, e.pos.y, e.pos.z, isWeak = false)
+                if (e.hp <= 0f) {
+                    e.active = false
+                    totalKills++
+                    eggKills++
+                    registerKill(heavy = false)
+                    onHomingKillRefund(d)
+                    audio.playEnemyDeath(e.pos.x, e.pos.y, e.pos.z, heavy = false)
+                    spawnBurst(e.pos.x, e.pos.y, e.pos.z, 12, 0.9f, 0.25f, 0.65f, 7f)
+                    dropGems(e.pos.x, e.pos.y + 0.4f, e.pos.z, e.storedGems)
+                }
+                if (consumeHitOrPierce(d)) return true
+            }
+        }
+
+        return false
+    }
+
+    private fun registerHit(wx: Float, wy: Float, wz: Float, isWeak: Boolean) {
+        hitMarkerPulse = 1.0f
+        hitStreak++
+        hitStreakResetTimer = 0.55f
+        audio.playEnemyHit(wx, wy, wz)
+        audio.playHitTick(hitStreak)
+        if (isWeak) {
+            spawnBurst(wx, wy, wz, 5, 1f, 0.15f, 0.15f, 6.2f)
+        } else {
+            spawnBurst(wx, wy, wz, 3, 1f, 0.72f, 0.32f, 4.5f)
+        }
+    }
+
+    private fun spawnWaveEvent(kind: EnemyKind, angleRad: Float, distance: Float, count: Int) {
+        val clampedDist = distance.coerceAtMost(GameConstants.ARENA_RADIUS - 2.2f)
+        val baseX = cos(angleRad) * clampedDist
+        val baseZ = sin(angleRad) * clampedDist
+        when (kind) {
+            EnemyKind.SQUID -> spawnSquid(baseX, baseZ, angleRad)
+            EnemyKind.SKULL1 -> {
+                for (i in 0 until count) {
+                    val a = angleRad + (i - count * 0.5f) * 0.14f
+                    spawnSkull(cos(a) * clampedDist, 2.2f + (i % 3) * 0.65f, sin(a) * clampedDist, isTier2 = false)
+                }
+            }
+            EnemyKind.SKULL2 -> {
+                for (i in 0 until count) {
+                    val a = angleRad + (i - count * 0.5f) * 0.22f
+                    spawnSkull(cos(a) * clampedDist, 2.5f + (i % 2) * 0.7f, sin(a) * clampedDist, isTier2 = true)
+                }
+            }
+            EnemyKind.CENTIPEDE -> spawnCentipede(baseX, baseZ, isGigapede = false)
+            EnemyKind.GIGAPEDE -> spawnCentipede(baseX, baseZ, isGigapede = true)
+            EnemyKind.SPIDER -> {
+                for (i in 0 until count) {
+                    val a = angleRad + i * 0.45f
+                    spawnSpider(cos(a) * (clampedDist - 2f), sin(a) * (clampedDist - 2f), isMini = false)
+                }
+            }
+            EnemyKind.SPIDER_EGG -> Unit
+            EnemyKind.CULTIST -> {
+                for (i in 0 until count) {
+                    val a = angleRad + i * 0.8f
+                    spawnCultist(cos(a) * clampedDist, sin(a) * clampedDist, a)
+                }
+            }
+            EnemyKind.ABOMINATION -> spawnAbomination(baseX, baseZ, angleRad)
+            EnemyKind.TENDRIL -> {
+                for (i in 0 until count) {
+                    val a = angleRad + i * 1.1f
+                    val r = (4f + rng.nextFloat() * 14f).coerceAtMost(GameConstants.ARENA_RADIUS - 3f)
+                    spawnTendril(cos(a) * r, sin(a) * r)
+                }
+            }
+        }
+    }
+
+    private fun spawnTelegraph(x: Float, z: Float, r: Float, g: Float, b: Float) {
+        val t = telegraphs[telegraphCursor]
+        telegraphCursor = (telegraphCursor + 1) % telegraphs.size
+        t.active = true
+        t.x = x; t.z = z
+        t.r = r; t.g = g; t.b = b
+        t.duration = 0.7f
+        t.timer = 0.7f
+        audio.playSpawnBass(x, 1.5f, z)
+    }
+
+    private fun spawnSquid(x: Float, z: Float, angle: Float) {
+        val sq = squids.firstOrNull { !it.active } ?: return
+        sq.active = true
+        sq.pos.set(x, 4.4f, z)
+        sq.orbitAngle = angle
+        sq.orbitDir = if (rng.nextBoolean()) 1f else -1f
+        sq.spinAngle = 0f
+        sq.hp = 18f
+        sq.maxHp = 18f
+        sq.radius = 1.45f
+        sq.telegraphTimer = 0.7f
+        sq.hitFlash = 0f
+        sq.age = 0f
+        sq.spawnTimer = 11.0f + rng.nextFloat() * 3.5f
+        updateSquidCrystal(sq)
+        spawnTelegraph(x, z, 1f, 0.25f, 0.08f)
+    }
+
+    private fun updateSquidCrystal(sq: SquidEntity) {
+        val a = sq.spinAngle
+        sq.crystalWorld.set(
+            sq.pos.x + cos(a) * 1.45f,
+            sq.pos.y + 0.65f,
+            sq.pos.z + sin(a) * 1.45f
+        )
+    }
+
+    private fun spawnSkull(x: Float, y: Float, z: Float, isTier2: Boolean) {
+        val pool = if (isTier2) skulls2 else skulls1
+        val sk = pool.firstOrNull { !it.active } ?: return
+        sk.active = true
+        sk.isTier2 = isTier2
+        sk.pos.set(x, y, z)
+        sk.vel.set(0f, 0f, 0f)
+        sk.hp = if (isTier2) 4.2f else 1.0f
+        sk.maxHp = sk.hp
+        sk.radius = if (isTier2) 0.76f else 0.62f
+        sk.telegraphTimer = 0.7f
+        sk.hitFlash = 0f
+        sk.age = 0f
+        sk.bobPhase = rng.nextFloat() * 6.28f
+        sk.dodgeCooldown = 0f
+        sk.dodgeDirX = 0f; sk.dodgeDirZ = 0f
+        if (isTier2) {
+            spawnTelegraph(x, z, 1f, 0.6f, 0.1f)
+        } else {
+            spawnTelegraph(x, z, 0.85f, 0.75f, 0.6f)
+        }
+    }
+
+    private fun spawnCentipede(x: Float, z: Float, isGigapede: Boolean) {
+        val c = centipedes.firstOrNull { !it.active } ?: return
+        val count = if (isGigapede) GameConstants.CENTIPEDE_SEGMENTS else 14
+        val segHp = if (isGigapede) 4.4f else 2.8f
+        c.active = true
+        c.isGigapede = isGigapede
+        c.isFragment = false
+        c.segmentCount = count
+        c.initialTotalHp = count * segHp
+        c.pos.set(x, 1.3f, z)
+        c.knockX = 0f
+        c.knockZ = 0f
+        c.telegraphTimer = if (isGigapede) 0.9f else 0.7f
+        c.slitherPhase = 0f
+        c.diveTimer = 0f
+        c.age = 0f
+        c.livingSegments = count
+        val ang = atan2(-z, -x)
+        c.dirX = cos(ang); c.dirZ = sin(ang)
+        c.historyHead = 0
+        for (i in 0 until GameConstants.CENTIPEDE_HISTORY_LEN) {
+            c.historyX[i] = x
+            c.historyY[i] = -1.2f
+            c.historyZ[i] = z
+        }
+        for (i in c.segments.indices) {
+            val seg = c.segments[i]
+            if (i < count) {
+                seg.active = true
+                seg.hasGem = true
+                seg.hp = segHp
+                seg.maxHp = segHp
+                seg.hitFlash = 0f
+                seg.pitch = 0f
+                seg.pos.set(x, -0.8f - i * 0.4f, z)
+            } else {
+                seg.active = false
+                seg.hasGem = false
+                seg.hp = 0f
+            }
+        }
+        if (isGigapede) {
+            spawnTelegraph(x, z, 1.0f, 0.72f, 0.14f)
+            powerUpBanner = "GIGAPEDE"
+            powerUpBannerPulse = 0.85f
+        } else {
+            spawnTelegraph(x, z, 0.9f, 0.18f, 0.18f)
+        }
+    }
+
+    private fun trySplitCentipede(parent: CentipedeEntity, shatteredIdx: Int) {
+        // Count active segments strictly before and strictly after the shattered index
+        var frontCount = 0
+        var backCount = 0
+        var firstBackIdx = -1
+        for (i in parent.segments.indices) {
+            val s = parent.segments[i]
+            if (!s.active) continue
+            if (i < shatteredIdx) {
+                frontCount++
+            } else if (i > shatteredIdx) {
+                if (firstBackIdx < 0) firstBackIdx = i
+                backCount++
+            }
+        }
+        if (frontCount < 2 || backCount < 2 || firstBackIdx < 0) return
+        val tail = centipedes.firstOrNull { !it.active } ?: return
+
+        val splitX = parent.segments[shatteredIdx].pos.x
+        val splitY = parent.segments[shatteredIdx].pos.y
+        val splitZ = parent.segments[shatteredIdx].pos.z
+        val perpX = -parent.dirZ
+        val perpZ = parent.dirX
+
+        // Initialize trailing fragment directly from the parent's history slice (zero teleport!)
+        tail.active = true
+        tail.isGigapede = parent.isGigapede
+        tail.isFragment = true
+        tail.segmentCount = backCount
+        tail.livingSegments = backCount
+        tail.telegraphTimer = 0f
+        tail.age = parent.age
+        tail.slitherPhase = parent.slitherPhase + 1.57f
+        tail.diveTimer = 0f
+        tail.dirX = (parent.dirX - perpX * 0.55f).let { dx ->
+            val dz = parent.dirZ - perpZ * 0.55f
+            val l = hypot(dx, dz).coerceAtLeast(1e-4f)
+            tail.dirZ = dz / l
+            dx / l
+        }
+        // Push both halves apart violently for crisp physical separation
+        tail.knockX = -perpX * 8.5f
+        tail.knockZ = -perpZ * 8.5f
+        parent.knockX = (parent.knockX + perpX * 7.2f).coerceIn(-11f, 11f)
+        parent.knockZ = (parent.knockZ + perpZ * 7.2f).coerceIn(-11f, 11f)
+
+        val headSegPos = parent.segments[firstBackIdx].pos
+        tail.pos.set(headSegPos.x, headSegPos.y, headSegPos.z)
+        tail.historyHead = 0
+        val spacing = if (parent.isGigapede) 9 else 8
+        for (k in 0 until GameConstants.CENTIPEDE_HISTORY_LEN) {
+            val pIdx = (parent.historyHead - firstBackIdx * spacing - k + GameConstants.CENTIPEDE_HISTORY_LEN * 4) %
+                GameConstants.CENTIPEDE_HISTORY_LEN
+            val dst = (GameConstants.CENTIPEDE_HISTORY_LEN - k) % GameConstants.CENTIPEDE_HISTORY_LEN
+            tail.historyX[dst] = parent.historyX[pIdx]
+            tail.historyY[dst] = parent.historyY[pIdx]
+            tail.historyZ[dst] = parent.historyZ[pIdx]
+        }
+
+        // Transfer active trailing segments into slots 0..backCount-1 of the new fragment
+        var dstIdx = 0
+        var totalTailHp = 0f
+        for (i in firstBackIdx until parent.segments.size) {
+            val src = parent.segments[i]
+            if (!src.active) continue
+            val dst = tail.segments[dstIdx++]
+            dst.active = true
+            dst.hasGem = src.hasGem
+            dst.hp = src.hp
+            dst.maxHp = src.maxHp
+            dst.hitFlash = 1.0f
+            dst.pos.set(src.pos)
+            dst.yaw = src.yaw
+            dst.pitch = src.pitch
+            totalTailHp += src.maxHp
+
+            src.active = false
+            src.hasGem = false
+            src.hp = 0f
+        }
+        while (dstIdx < tail.segments.size) {
+            tail.segments[dstIdx].active = false
+            tail.segments[dstIdx].hasGem = false
+            dstIdx++
+        }
+        tail.initialTotalHp = totalTailHp.coerceAtLeast(1f)
+        parent.livingSegments = frontCount
+
+        cameraShake = (cameraShake + 0.42f).coerceAtMost(1.0f)
+        audio.playCentipedeSplit(splitX, splitY, splitZ)
+        haptics?.centipedeSplit()
+        spawnBurst(splitX, splitY, splitZ, 22, 1.0f, 0.38f, 0.14f, 11.5f)
+        powerUpBanner = "SPLIT!"
+        powerUpBannerPulse = 0.72f
+    }
+
+    private fun spawnSpider(x: Float, z: Float, isMini: Boolean) {
+        val sp = spiders.firstOrNull { !it.active } ?: return
+        sp.active = true
+        sp.isMini = isMini
+        sp.pos.set(x, 0.52f, z)
+        sp.vel.set(0f, 0f, 0f)
+        sp.hp = if (isMini) 1.5f else 5.5f
+        sp.maxHp = sp.hp
+        sp.radius = if (isMini) 0.52f else 0.78f
+        sp.telegraphTimer = if (isMini) 0.35f else 0.7f
+        sp.hitFlash = 0f
+        sp.carriedGems = 0
+        sp.targetGemIndex = -1
+        sp.hopTimer = 0.45f
+        sp.eggLayTimer = 3.0f
+        if (!isMini) spawnTelegraph(x, z, 0.78f, 0.16f, 0.92f)
+    }
+
+    private fun spawnSpiderEgg(x: Float, z: Float, storedGems: Int) {
+        val e = eggs.firstOrNull { !it.active } ?: return
+        e.active = true
+        e.pos.set(x, 0.62f, z)
+        e.hp = 3.2f
+        e.hitFlash = 0f
+        e.hatchTimer = 5.4f
+        e.pulsePhase = 0f
+        e.storedGems = storedGems.coerceAtLeast(1)
+    }
+
+    private fun spawnCultist(x: Float, z: Float, angle: Float) {
+        val cu = cultists.firstOrNull { !it.active } ?: return
+        cu.active = true
+        cu.pos.set(x, 2.3f, z)
+        cu.orbitAngle = angle
+        cu.orbitRadius = hypot(x, z).coerceIn(10f, 18.5f)
+        cu.hp = 9.5f
+        cu.maxHp = 9.5f
+        cu.radius = 0.92f
+        cu.telegraphTimer = 0.7f
+        cu.hitFlash = 0f
+        cu.age = 0f
+        cu.castTimer = 1.9f + rng.nextFloat() * 1.1f
+        cu.bobPhase = rng.nextFloat() * 6.28f
+        spawnTelegraph(x, z, 0.14f, 0.95f, 0.62f)
+    }
+
+    private fun spawnAbomination(x: Float, z: Float, angle: Float) {
+        val ab = abominations.firstOrNull { !it.active } ?: return
+        ab.active = true
+        ab.pos.set(x, 4.6f, z)
+        ab.orbitAngle = angle
+        ab.spinAngle = 0f
+        ab.eyePulse = 0f
+        ab.hp = 34f + spawnDirector.currentWave * 6f
+        ab.maxHp = ab.hp
+        ab.radius = 1.75f
+        ab.telegraphTimer = 0.85f
+        ab.hitFlash = 0f
+        ab.age = 0f
+        ab.volleyTimer = 3.2f
+        spawnTelegraph(x, z, 0.82f, 0.12f, 0.95f)
+    }
+
+    private fun spawnTendril(x: Float, z: Float) {
+        val td = tendrils.firstOrNull { !it.active } ?: return
+        td.active = true
+        td.x = x
+        td.z = z
+        td.age = 0f
+        td.duration = 2.9f
+        td.height = 0f
+        td.hp = 4.5f
+        td.hitFlash = 0f
+        spawnTelegraph(x, z, 0.52f, 0.12f, 0.92f)
+    }
+
+    private fun spawnEnemyBolt(x: Float, y: Float, z: Float, tx: Float, ty: Float, tz: Float, speed: Float) {
+        val eb = enemyBolts[enemyBoltCursor]
+        enemyBoltCursor = (enemyBoltCursor + 1) % enemyBolts.size
+        eb.active = true
+        eb.pos.set(x, y, z)
+        val dx = tx - x
+        val dy = ty - y
+        val dz = tz - z
+        val inv = 1f / sqrt(dx * dx + dy * dy + dz * dz).coerceAtLeast(1e-4f)
+        eb.vel.set(dx * inv * speed, dy * inv * speed, dz * inv * speed)
+        eb.life = 4.8f
+        eb.radius = 0.42f
+    }
+
+    private fun maybeDropPowerUp(x: Float, y: Float, z: Float, chance: Float) {
+        if (rng.nextFloat() < chance) {
+            spawnPowerUp(x, y, z)
+        }
+    }
+
+    private fun spawnPowerUp(x: Float, y: Float, z: Float) {
+        val pu = powerUps[powerUpCursor]
+        powerUpCursor = (powerUpCursor + 1) % powerUps.size
+        pu.active = true
+        pu.type = PowerUpType.entries[rng.nextInt(PowerUpType.entries.size)]
+        pu.pos.set(x, y.coerceAtLeast(1.1f), z)
+        pu.spin = rng.nextFloat() * 6.28f
+        pu.life = 18f
+    }
+
+    private fun updateTelegraphs(dt: Float) {
+        for (t in telegraphs) {
+            if (!t.active) continue
+            t.timer -= dt
+            if (t.timer <= 0f) t.active = false
+        }
+    }
+
+    private fun updateSquids(dt: Float) {
+        for (sq in squids) {
+            if (!sq.active) continue
+            sq.age += dt
+            sq.hitFlash = (sq.hitFlash - dt * 5f).coerceAtLeast(0f)
+            if (sq.telegraphTimer > 0f) {
+                sq.telegraphTimer -= dt
+                continue
+            }
+
+            sq.orbitAngle += sq.orbitDir * 0.14f * dt
+            sq.spinAngle += 0.95f * dt
+            val r = 18.8f
+            sq.pos.x = cos(sq.orbitAngle) * r
+            sq.pos.z = sin(sq.orbitAngle) * r
+            sq.pos.y = 4.4f + sin(sq.age * 1.1f) * 0.55f
+            updateSquidCrystal(sq)
+
+            sq.spawnTimer -= dt
+            if (sq.spawnTimer <= 0f) {
+                sq.spawnTimer = 11.0f + rng.nextFloat() * 3.5f
+                val waveCount = 3 + (elapsedSeconds.toInt() / 45).coerceAtMost(4)
+                for (i in 0 until waveCount) {
+                    val spread = (i - waveCount * 0.5f) * 0.55f
+                    spawnSkull(
+                        sq.pos.x + cos(sq.spinAngle + spread) * 2.1f,
+                        sq.pos.y - 0.6f,
+                        sq.pos.z + sin(sq.spinAngle + spread) * 2.1f,
+                        isTier2 = false
+                    )
+                }
+            }
+
+            if (sq.isLethal && playerPos.distanceSqTo(sq.pos) < (sq.bodyRadius + GameConstants.PLAYER_HIT_RADIUS).let { it * it }) {
+                triggerDeath(DeathReason.ENEMY, DeathCause.SQUID)
+                return
+            }
+        }
+    }
+
+    private fun updateSkulls(pool: Array<SkullEntity>, dt: Float) {
+        for (sk in pool) {
+            if (!sk.active) continue
+            sk.age += dt
+            sk.bobPhase += dt * (if (sk.isTier2) 5.5f else 3.8f)
+            sk.hitFlash = (sk.hitFlash - dt * 5f).coerceAtLeast(0f)
+            if (sk.telegraphTimer > 0f) {
+                sk.telegraphTimer -= dt
+                continue
+            }
+
+            val tx = playerPos.x - sk.pos.x
+            val ty = (playerPos.y - 0.25f) - sk.pos.y
+            val tz = playerPos.z - sk.pos.z
+            val dist = sqrt(tx * tx + ty * ty + tz * tz).coerceAtLeast(0.01f)
+            val speed = if (sk.isTier2) 7.6f else 5.2f
+
+            sk.dodgeCooldown = (sk.dodgeCooldown - dt).coerceAtLeast(0f)
+            if (sk.isTier2 && sk.dodgeCooldown <= 0f) {
+                // Skull II evades sideways relative to incoming player daggers
+                for (i in 0 until 40) {
+                    val d = daggers[(daggerCursor - 1 - i + daggers.size) % daggers.size]
+                    if (!d.active) continue
+                    val ddSq = sk.pos.distanceSqTo(d.pos)
+                    if (ddSq < 25f) {
+                        val side = if (rng.nextBoolean()) 1f else -1f
+                        sk.dodgeDirX = (-tz / dist) * side * 9.0f
+                        sk.dodgeDirZ = (tx / dist) * side * 9.0f
+                        sk.dodgeCooldown = 0.55f
+                        break
+                    }
+                }
+            }
+
+            sk.dodgeDirX *= (1f - 3.5f * dt).coerceAtLeast(0f)
+            sk.dodgeDirZ *= (1f - 3.5f * dt).coerceAtLeast(0f)
+
+            sk.pos.x += ((tx / dist) * speed + sk.dodgeDirX) * dt
+            sk.pos.y += ((ty / dist) * speed * 0.72f + sin(sk.bobPhase) * 0.8f) * dt
+            sk.pos.z += ((tz / dist) * speed + sk.dodgeDirZ) * dt
+            sk.yaw = atan2(tx, tz)
+
+            val hitR = sk.radius + GameConstants.PLAYER_HIT_RADIUS * 0.72f
+            if (sk.isLethal && sk.pos.distanceSqTo(playerPos) < hitR * hitR) {
+                triggerDeath(DeathReason.ENEMY, if (sk.isTier2) DeathCause.SKULL2 else DeathCause.SKULL1)
+                return
+            }
+        }
+    }
+
+    private fun updateCentipedes(dt: Float) {
+        for (c in centipedes) {
+            if (!c.active) continue
+            c.age += dt
+            val speedScale = if (c.isFragment) 1.24f else 1.0f
+            c.slitherPhase += dt * (if (c.isGigapede) 3.7f else 4.2f) * speedScale
+            if (c.telegraphTimer > 0f) {
+                c.telegraphTimer -= dt
+                continue
+            }
+
+            // Emergence sparks while bursting out of the stone floor (Devil Daggers feel)
+            if (c.age < 1.1f && !c.isFragment && rng.nextFloat() < 0.42f) {
+                spawnBurst(c.pos.x, 0.18f, c.pos.z, 2, if (c.isGigapede) 1f else 0.9f, if (c.isGigapede) 0.7f else 0.25f, 0.12f, 5.2f)
+            }
+
+            // Head curves aggressively toward player with serpentine oscillation + knockback decay
+            val toPX = playerPos.x - c.pos.x
+            val toPZ = playerPos.z - c.pos.z
+            val pDist = hypot(toPX, toPZ).coerceAtLeast(0.1f)
+            val turn = (if (c.isGigapede) 2.1f else 2.5f) * dt
+            c.dirX += ((toPX / pDist) - c.dirX) * turn
+            c.dirZ += ((toPZ / pDist) - c.dirZ) * turn
+            val dLen = hypot(c.dirX, c.dirZ).coerceAtLeast(1e-4f)
+            c.dirX /= dLen; c.dirZ /= dLen
+
+            val perpX = -c.dirZ
+            val perpZ = c.dirX
+            val wave = sin(c.slitherPhase) * (if (c.isGigapede) 4.4f else 3.8f)
+            val speed = (if (c.isGigapede) 6.3f else 6.8f) * speedScale
+
+            c.pos.x += (c.dirX * speed + perpX * wave + c.knockX) * dt
+            c.pos.z += (c.dirZ * speed + perpZ * wave + c.knockZ) * dt
+            val baseHeight = if (c.isGigapede) 1.55f else 1.25f
+            c.pos.y = baseHeight + sin(c.slitherPhase * 0.7f).coerceAtLeast(-0.3f) * (if (c.isGigapede) 1.9f else 1.6f)
+
+            // Smooth exponential damping on physical knockback
+            val damp = (1f - 6.8f * dt).coerceAtLeast(0f)
+            c.knockX *= damp
+            c.knockZ *= damp
+
+            // Ring-buffer history (zero GC!)
+            c.historyHead = (c.historyHead + 1) % GameConstants.CENTIPEDE_HISTORY_LEN
+            c.historyX[c.historyHead] = c.pos.x
+            c.historyY[c.historyHead] = c.pos.y
+            c.historyZ[c.historyHead] = c.pos.z
+
+            val spacing = if (c.isGigapede) 9 else 8
+            val killRad = if (c.isGigapede) 1.45f else 1.15f
+            for (i in c.segments.indices) {
+                val seg = c.segments[i]
+                if (!seg.active) continue
+                seg.hitFlash = (seg.hitFlash - dt * 5f).coerceAtLeast(0f)
+                val idx = (c.historyHead - i * spacing + GameConstants.CENTIPEDE_HISTORY_LEN * 2) % GameConstants.CENTIPEDE_HISTORY_LEN
+                val prevIdx = (idx + 2) % GameConstants.CENTIPEDE_HISTORY_LEN
+                seg.pos.set(c.historyX[idx], c.historyY[idx], c.historyZ[idx])
+                val dx = c.historyX[prevIdx] - c.historyX[idx]
+                val dz = c.historyZ[prevIdx] - c.historyZ[idx]
+                if (dx * dx + dz * dz > 1e-4f) {
+                    seg.yaw = atan2(dx, dz)
+                } else {
+                    seg.yaw = atan2(c.dirX, c.dirZ)
+                }
+                if (seg.pos.distanceSqTo(playerPos) < killRad * killRad) {
+                    triggerDeath(DeathReason.ENEMY, if (c.isGigapede) DeathCause.GIGAPEDE else DeathCause.CENTIPEDE)
+                    return
+                }
+            }
+        }
+    }
+
+    private fun updateSpiders(dt: Float) {
+        for (spIdx in spiders.indices) {
+            val sp = spiders[spIdx]
+            if (!sp.active) continue
+            sp.age += dt
+            sp.hitFlash = (sp.hitFlash - dt * 5f).coerceAtLeast(0f)
+            if (sp.telegraphTimer > 0f) {
+                sp.telegraphTimer -= dt
+                continue
+            }
+
+            var targetX = playerPos.x
+            var targetZ = playerPos.z
+
+            // Adult spiders hunt lying gems to steal & lay eggs
+            if (!sp.isMini) {
+                val gIdx = findNearestGemForSpider(spIdx, sp.pos)
+                if (gIdx >= 0) {
+                    val g = gems[gIdx]
+                    targetX = g.pos.x
+                    targetZ = g.pos.z
+                    if (sp.pos.distanceSqTo(g.pos) < 1.4f * 1.4f) {
+                        g.active = false
+                        g.claimedBySpiderIndex = -1
+                        sp.carriedGems++
+                        sp.targetGemIndex = -1
+                    }
+                }
+                if (sp.carriedGems > 0) {
+                    sp.eggLayTimer -= dt
+                    if (sp.eggLayTimer <= 0f) {
+                        spawnSpiderEgg(sp.pos.x, sp.pos.z, sp.carriedGems)
+                        sp.carriedGems = 0
+                        sp.eggLayTimer = 3.8f
+                    }
+                }
+            }
+
+            sp.hopTimer -= dt
+            if (sp.hopTimer <= 0f && sp.pos.y <= 0.56f) {
+                val dx = targetX - sp.pos.x
+                val dz = targetZ - sp.pos.z
+                val d = hypot(dx, dz).coerceAtLeast(0.1f)
+                val hopSpeed = if (sp.isMini) 10.2f else 8.2f
+                sp.vel.set((dx / d) * hopSpeed, if (sp.isMini) 6.5f else 7.8f, (dz / d) * hopSpeed)
+                sp.yaw = atan2(dx, dz)
+                sp.hopTimer = if (sp.isMini) 0.45f else 0.72f
+                audio.playSpiderHop(sp.pos.x, sp.pos.y, sp.pos.z)
+            }
+
+            sp.vel.y -= 20.0f * dt
+            sp.pos.addScaled(sp.vel, dt)
+            if (sp.pos.y < 0.52f) {
+                sp.pos.y = 0.52f
+                sp.vel.y = 0f
+                sp.vel.x *= (1f - 7.5f * dt).coerceAtLeast(0f)
+                sp.vel.z *= (1f - 7.5f * dt).coerceAtLeast(0f)
+            }
+
+            // Keep inside disk unless knocked off
+            val r = hypot(sp.pos.x, sp.pos.z)
+            if (r > GameConstants.ARENA_RADIUS - 0.8f) {
+                sp.pos.x = (sp.pos.x / r) * (GameConstants.ARENA_RADIUS - 0.8f)
+                sp.pos.z = (sp.pos.z / r) * (GameConstants.ARENA_RADIUS - 0.8f)
+            }
+
+            val hitR = sp.radius + GameConstants.PLAYER_HIT_RADIUS * 0.65f
+            if (sp.isLethal && sp.pos.distanceSqTo(playerPos) < hitR * hitR) {
+                triggerDeath(DeathReason.ENEMY, if (sp.isMini) DeathCause.SPIDER_MINI else DeathCause.SPIDER)
+                return
+            }
+        }
+    }
+
+    private fun findNearestGemForSpider(spiderIdx: Int, pos: Vec3): Int {
+        var best = -1
+        var bestDistSq = Float.MAX_VALUE
+        for (i in gems.indices) {
+            val g = gems[i]
+            if (!g.active) continue
+            if (g.claimedBySpiderIndex != -1 && g.claimedBySpiderIndex != spiderIdx) continue
+            val dSq = pos.distanceSqTo(g.pos)
+            if (dSq < bestDistSq) {
+                bestDistSq = dSq
+                best = i
+            }
+        }
+        if (best >= 0) gems[best].claimedBySpiderIndex = spiderIdx
+        return best
+    }
+
+    private fun releaseSpiderClaim(sp: SpiderEntity) {
+        val idx = sp.targetGemIndex
+        if (idx in gems.indices) {
+            gems[idx].claimedBySpiderIndex = -1
+        }
+        sp.targetGemIndex = -1
+    }
+
+    private fun updateEggs(dt: Float) {
+        for (e in eggs) {
+            if (!e.active) continue
+            e.hitFlash = (e.hitFlash - dt * 5f).coerceAtLeast(0f)
+            e.pulsePhase += dt * 6.5f
+            e.hatchTimer -= dt
+            if (e.hatchTimer <= 0f) {
+                e.active = false
+                val spawnCount = (1 + e.storedGems).coerceAtMost(3)
+                for (i in 0 until spawnCount) {
+                    spawnSpider(e.pos.x + (i - 0.5f) * 0.7f, e.pos.z, isMini = true)
+                }
+                spawnBurst(e.pos.x, e.pos.y, e.pos.z, 10, 0.9f, 0.2f, 0.9f, 6f)
+            }
+        }
+    }
+
+    private fun updateCultists(dt: Float) {
+        for (cu in cultists) {
+            if (!cu.active) continue
+            cu.age += dt
+            cu.bobPhase += dt * 2.8f
+            cu.hitFlash = (cu.hitFlash - dt * 5f).coerceAtLeast(0f)
+            if (cu.telegraphTimer > 0f) {
+                cu.telegraphTimer -= dt
+                continue
+            }
+
+            cu.orbitAngle += 0.34f * dt
+            cu.pos.x = cos(cu.orbitAngle) * cu.orbitRadius
+            cu.pos.z = sin(cu.orbitAngle) * cu.orbitRadius
+            cu.pos.y = 2.4f + sin(cu.bobPhase) * 0.45f
+            cu.yaw = atan2(playerPos.x - cu.pos.x, playerPos.z - cu.pos.z)
+
+            cu.castTimer -= dt
+            if (cu.castTimer <= 0f) {
+                cu.castTimer = 2.7f + rng.nextFloat() * 0.9f
+                spawnEnemyBolt(cu.pos.x, cu.pos.y + 0.3f, cu.pos.z, playerPos.x, playerPos.y - 0.1f, playerPos.z, 13.5f)
+                spawnBurst(cu.pos.x, cu.pos.y + 0.3f, cu.pos.z, 6, 0.16f, 0.95f, 0.65f, 5f)
+            }
+
+            val hitR = cu.radius + GameConstants.PLAYER_HIT_RADIUS
+            if (cu.isLethal && cu.pos.distanceSqTo(playerPos) < hitR * hitR) {
+                triggerDeath(DeathReason.ENEMY, DeathCause.CULTIST)
+                return
+            }
+        }
+    }
+
+    private fun updateAbominations(dt: Float) {
+        for (ab in abominations) {
+            if (!ab.active) continue
+            ab.age += dt
+            ab.eyePulse += dt * 4.5f
+            ab.spinAngle += 0.72f * dt
+            ab.hitFlash = (ab.hitFlash - dt * 5f).coerceAtLeast(0f)
+            if (ab.telegraphTimer > 0f) {
+                ab.telegraphTimer -= dt
+                continue
+            }
+
+            ab.orbitAngle += 0.16f * dt
+            val targetR = 13.5f + sin(ab.age * 0.6f) * 3.5f
+            ab.pos.x = cos(ab.orbitAngle) * targetR
+            ab.pos.z = sin(ab.orbitAngle) * targetR
+            ab.pos.y = 4.3f + sin(ab.age * 1.4f) * 0.85f
+            ab.yaw = atan2(playerPos.x - ab.pos.x, playerPos.z - ab.pos.z)
+
+            ab.volleyTimer -= dt
+            if (ab.volleyTimer <= 0f) {
+                ab.volleyTimer = 3.6f + rng.nextFloat() * 0.8f
+                // Fires a 3-bolt eldritch fan toward the player
+                for (i in -1..1) {
+                    val spread = i * 0.24f
+                    val dx = playerPos.x - ab.pos.x
+                    val dz = playerPos.z - ab.pos.z
+                    val baseAng = atan2(dz, dx) + spread
+                    val tx = ab.pos.x + cos(baseAng) * 16f
+                    val tz = ab.pos.z + sin(baseAng) * 16f
+                    spawnEnemyBolt(ab.pos.x, ab.pos.y - 0.15f, ab.pos.z, tx, playerPos.y - 0.1f, tz, 14.8f)
+                }
+                spawnBurst(ab.pos.x, ab.pos.y, ab.pos.z, 12, 0.85f, 0.12f, 0.95f, 7f)
+            }
+
+            val hitR = ab.radius + GameConstants.PLAYER_HIT_RADIUS
+            if (ab.isLethal && ab.pos.distanceSqTo(playerPos) < hitR * hitR) {
+                triggerDeath(DeathReason.ENEMY, DeathCause.ABOMINATION)
+                return
+            }
+        }
+    }
+
+    private fun updateTendrils(dt: Float) {
+        for (td in tendrils) {
+            if (!td.active) continue
+            td.age += dt
+            td.hitFlash = (td.hitFlash - dt * 5f).coerceAtLeast(0f)
+            if (td.age >= td.duration) {
+                td.active = false
+                continue
+            }
+            // Telegraph 0.65s -> erupt to 3.8m -> retract
+            td.height = when {
+                td.age < 0.65f -> 0.05f
+                td.age < 1.15f -> ((td.age - 0.65f) / 0.5f) * 3.8f
+                td.age < 2.15f -> 3.8f
+                else -> ((td.duration - td.age) / 0.75f).coerceIn(0f, 1f) * 3.8f
+            }
+            if (td.height > 1.2f) {
+                val dx = playerPos.x - td.x
+                val dz = playerPos.z - td.z
+                if (dx * dx + dz * dz < 1.15f * 1.15f && playerPos.y < td.height + 0.6f) {
+                    triggerDeath(DeathReason.ENEMY, DeathCause.TENDRIL)
+                    return
+                }
+            }
+        }
+    }
+
+    private fun updateEnemyBolts(dt: Float) {
+        for (eb in enemyBolts) {
+            if (!eb.active) continue
+            eb.life -= dt
+            if (eb.life <= 0f) {
+                eb.active = false
+                continue
+            }
+            eb.pos.addScaled(eb.vel, dt)
+            if (eb.pos.y < 0.05f) {
+                eb.active = false
+                spawnBurst(eb.pos.x, 0.1f, eb.pos.z, 4, 0.18f, 0.95f, 0.65f, 4f)
+                continue
+            }
+            // Low cover pillars reliably intercept EnemyBolts!
+            var blockedByPillar = false
+            for (p in GameConstants.ARENA_PILLARS) {
+                if (eb.pos.y <= p.height + 0.12f) {
+                    val pdx = eb.pos.x - p.x
+                    val pdz = eb.pos.z - p.z
+                    val pr = p.radius + eb.radius * 0.45f
+                    if (pdx * pdx + pdz * pdz <= pr * pr) {
+                        eb.active = false
+                        spawnBurst(eb.pos.x, eb.pos.y, eb.pos.z, 7, 0.22f, 0.98f, 0.72f, 6.5f)
+                        blockedByPillar = true
+                        break
+                    }
+                }
+            }
+            if (blockedByPillar) continue
+            val hitR = eb.radius + GameConstants.PLAYER_HIT_RADIUS * 0.58f
+            if (eb.pos.distanceSqTo(playerPos) < hitR * hitR) {
+                eb.active = false
+                triggerDeath(DeathReason.ENEMY, DeathCause.ELDRITCH_BOLT)
+                return
+            }
+        }
+    }
+
+    private fun updatePowerUps(dt: Float) {
+        for (pu in powerUps) {
+            if (!pu.active) continue
+            pu.life -= dt
+            pu.spin += dt * 2.8f
+            if (pu.life <= 0f) {
+                pu.active = false
+                continue
+            }
+            // Gently settle near floor height
+            if (pu.pos.y > 1.15f) {
+                pu.pos.y = (pu.pos.y - 2.6f * dt).coerceAtLeast(1.15f)
+            }
+            if (pu.pos.distanceSqTo(playerPos) < 2.2f * 2.2f) {
+                pu.active = false
+                activatePowerUp(pu.type, pu.pos.x, pu.pos.y, pu.pos.z)
+            }
+        }
+    }
+
+    private fun activatePowerUp(type: PowerUpType, x: Float, y: Float, z: Float) {
+        powerUpBanner = type.label
+        powerUpBannerPulse = 1.0f
+        haptics?.levelUp()
+        audio.playLevelUpChord(powerTier)
+        when (type) {
+            PowerUpType.OVERDRIVE -> {
+                overdriveRemaining = 8.0f
+                spawnBurst(x, y, z, 18, 1f, 0.85f, 0.18f, 9f)
+            }
+            PowerUpType.TIME_RIFT -> {
+                timeRiftRemaining = 7.0f
+                spawnBurst(x, y, z, 18, 0.25f, 0.92f, 1f, 9f)
+            }
+            PowerUpType.VOID_NOVA -> {
+                novaFlash = 1.0f
+                cameraShake = (cameraShake + 0.65f).coerceAtMost(1f)
+                spawnBurst(playerPos.x, playerPos.y - 0.5f, playerPos.z, 36, 0.85f, 0.2f, 1f, 16f)
+                val rSq = 18f * 18f
+                for (eb in enemyBolts) {
+                    if (eb.active && eb.pos.distanceSqTo(playerPos) < rSq) eb.active = false
+                }
+                for (sk in skulls1) {
+                    if (sk.active && sk.pos.distanceSqTo(playerPos) < rSq) {
+                        sk.active = false; totalKills++; skull1Kills++; registerKill(false)
+                        spawnBurst(sk.pos.x, sk.pos.y, sk.pos.z, 6, 0.95f, 0.8f, 0.6f, 7f)
+                    }
+                }
+                for (sk in skulls2) {
+                    if (sk.active && sk.pos.distanceSqTo(playerPos) < rSq) {
+                        sk.active = false; totalKills++; skull2Kills++; registerKill(false)
+                        dropGems(sk.pos.x, sk.pos.y, sk.pos.z, 1)
+                    }
+                }
+                for (cu in cultists) {
+                    if (cu.active && cu.pos.distanceSqTo(playerPos) < rSq) {
+                        cu.hp -= 12f
+                        if (cu.hp <= 0f) {
+                            cu.active = false; totalKills++; cultistKills++; registerKill(false)
+                            dropGems(cu.pos.x, cu.pos.y, cu.pos.z, 2)
+                        }
+                    }
+                }
+                for (ab in abominations) {
+                    if (ab.active && ab.pos.distanceSqTo(playerPos) < rSq) {
+                        ab.hp -= 16f
+                        ab.hitFlash = 1f
+                        if (ab.hp <= 0f) {
+                            ab.active = false; totalKills++; abominationKills++
+                            registerKill(true, hitstopSec = 0.044f)
+                            tryUnlockSkin(WeaponSkin.VERDANT)
+                            dropGems(ab.pos.x, ab.pos.y, ab.pos.z, 5)
+                        }
+                    }
+                }
+            }
+            PowerUpType.WARD_ORB -> {
+                wardCharges++
+                spawnBurst(x, y, z, 18, 0.2f, 1f, 0.55f, 9f)
+            }
+        }
+    }
+
+    private fun dropGems(x: Float, y: Float, z: Float, count: Int) {
+        for (i in 0 until count) {
+            val g = gems[gemCursor]
+            gemCursor = (gemCursor + 1) % gems.size
+            g.active = true
+            g.pos.set(x, y, z)
+            val a = rng.nextFloat() * (2f * PI.toFloat())
+            val spd = 2.6f + rng.nextFloat() * 3.8f
+            g.vel.set(cos(a) * spd, 4.2f + rng.nextFloat() * 3.2f, sin(a) * spd)
+            g.spin = rng.nextFloat() * 6.28f
+            g.grounded = false
+            g.age = 0f
+            g.claimedBySpiderIndex = -1
+        }
+    }
+
+    private fun updateGems(dt: Float) {
+        // Critical Devil Daggers mechanic: gems magnetize ONLY while NOT firing!
+        val canMagnetize = gemMagnetLockout <= 0f && !frameInput.fireHeld
+        var anyPulling = false
+
+        for (g in gems) {
+            if (!g.active) continue
+            g.age += dt
+            g.spin += dt * 3.4f
+
+            val dx = playerPos.x - g.pos.x
+            val dy = (playerPos.y - 0.45f) - g.pos.y
+            val dz = playerPos.z - g.pos.z
+            val distSq = dx * dx + dy * dy + dz * dz
+
+            val magCount = perkCount(PerkType.BLOOD_MAGNET)
+            val magRadius = 22f * (1f + magCount * 0.55f)
+            val magPull = 28f * (1f + magCount * 0.45f)
+            if (canMagnetize && distSq < magRadius * magRadius) {
+                val dist = sqrt(distSq).coerceAtLeast(0.05f)
+                val pull = magPull * (1.25f - (dist / magRadius).coerceIn(0f, 1f))
+                g.vel.x += (dx / dist) * pull * dt
+                g.vel.y += (dy / dist) * pull * dt
+                g.vel.z += (dz / dist) * pull * dt
+                g.grounded = false
+                g.isMagnetizing = true
+                anyPulling = true
+            } else {
+                g.vel.y -= 18.0f * dt
+                g.isMagnetizing = false
+            }
+
+            g.pos.addScaled(g.vel, dt)
+
+            val onDisk = g.pos.x * g.pos.x + g.pos.z * g.pos.z <= GameConstants.ARENA_RADIUS * GameConstants.ARENA_RADIUS
+            if (onDisk && g.pos.y <= 0.55f) {
+                g.pos.y = 0.55f
+                if (g.vel.y < -2.2f) {
+                    g.vel.y = -g.vel.y * 0.42f
+                } else {
+                    g.vel.y = 0f
+                    g.grounded = true
+                }
+                g.vel.x *= (1f - 5.2f * dt).coerceAtLeast(0f)
+                g.vel.z *= (1f - 5.2f * dt).coerceAtLeast(0f)
+            }
+
+            if (g.pos.y < GameConstants.VOID_DEATH_Y - 4f) {
+                g.active = false
+                g.claimedBySpiderIndex = -1
+                continue
+            }
+
+            // Collect gem when close to player (even while firing if physically stepped on)
+            if (distSq < 1.55f * 1.55f) {
+                g.active = false
+                g.claimedBySpiderIndex = -1
+                onGemCollected()
+            }
+        }
+        magnetActive = anyPulling
+    }
+
+    private fun onGemCollected() {
+        totalGemsCollected++
+        gemChimeCombo++
+        gemChimeTimer = 0.9f
+        audio.playGemChime(gemChimeCombo)
+        handGlowPulse = (handGlowPulse + 0.35f).coerceAtMost(1.0f)
+
+        when (powerTier) {
+            1 -> if (totalGemsCollected >= GameConstants.TIER2_GEMS) {
+                advanceTier(2)
+            }
+            2 -> if (totalGemsCollected >= GameConstants.TIER3_GEMS) {
+                advanceTier(3)
+            }
+            3 -> {
+                homingCharges++
+                unspentHomingEarnedAtTier3 = homingCharges
+                if (homingCharges >= GameConstants.TIER4_HOMING_UNSPENT) {
+                    advanceTier(4)
+                }
+            }
+            else -> {
+                homingCharges++
+            }
+        }
+    }
+
+    private fun advanceTier(newTier: Int) {
+        powerTier = newTier
+        if (newTier > peakTier) peakTier = newTier
+        // Exact rule: Tier 3 starts Homing at 0; Tier 4 resets Homing charges to 0
+        if (newTier == 3 || newTier == 4) {
+            homingCharges = 0
+            unspentHomingEarnedAtTier3 = 0
+        }
+        hitstopRealTimer = 0.24f
+        levelUpFlash = 1.0f
+        handGlowPulse = 1.0f
+        cameraShake = 0.5f
+        haptics?.levelUp()
+        audio.playLevelUpChord(newTier)
+        val (r, g, b) = when (newTier) {
+            2 -> Triple(1.0f, 0.5f, 0.1f)
+            3 -> Triple(1.0f, 0.18f, 0.18f)
+            else -> Triple(0.95f, 0.85f, 1.0f)
+        }
+        spawnBurst(muzzlePos.x, muzzlePos.y, muzzlePos.z, 26, r, g, b, 10.5f)
+    }
+
+    private fun spawnBurst(x: Float, y: Float, z: Float, count: Int, r: Float, g: Float, b: Float, speed: Float) {
+        for (i in 0 until count) {
+            val s = sparks[sparkCursor]
+            sparkCursor = (sparkCursor + 1) % sparks.size
+            s.active = true
+            s.pos.set(x, y, z)
+            s.vel.set(
+                (rng.nextFloat() * 2f - 1f) * speed,
+                (rng.nextFloat() * 2f - 0.6f) * speed,
+                (rng.nextFloat() * 2f - 1f) * speed
+            )
+            s.r = r; s.g = g; s.b = b
+            s.scale = 0.08f + rng.nextFloat() * 0.10f
+            s.maxLife = 0.22f + rng.nextFloat() * 0.28f
+            s.life = s.maxLife
+        }
+    }
+
+    private fun updateSparks(dt: Float) {
+        for (s in sparks) {
+            if (!s.active) continue
+            s.life -= dt
+            if (s.life <= 0f) {
+                s.active = false
+                continue
+            }
+            s.vel.y -= 10f * dt
+            s.pos.addScaled(s.vel, dt)
+        }
+    }
+
+    private fun seedAbyssEmbers() {
+        for (e in abyssEmbers) {
+            respawnEmber(e, randomHeight = true)
+        }
+    }
+
+    private fun respawnEmber(e: AmbientEmberEntity, randomHeight: Boolean) {
+        val a = rng.nextFloat() * (2f * PI.toFloat())
+        val r = GameConstants.ARENA_RADIUS - 3.5f + rng.nextFloat() * 8.5f
+        e.x = cos(a) * r
+        e.z = sin(a) * r
+        e.y = if (randomHeight) -6f + rng.nextFloat() * 19f else -7.5f - rng.nextFloat() * 3f
+        e.riseSpeed = 0.9f + rng.nextFloat() * 2.1f
+        e.driftPhase = rng.nextFloat() * 6.28f
+        e.scale = 0.08f + rng.nextFloat() * 0.09f
+        if (rng.nextFloat() < 0.35f) {
+            e.r = 1.0f; e.g = 0.22f; e.b = 0.12f
+        } else {
+            e.r = 1.0f; e.g = 0.48f; e.b = 0.10f
+        }
+    }
+
+    private fun updateAbyssEmbers(dt: Float) {
+        for (e in abyssEmbers) {
+            e.driftPhase += dt * 1.4f
+            e.y += e.riseSpeed * dt
+            e.x += sin(e.driftPhase) * 0.45f * dt
+            e.z += cos(e.driftPhase * 0.8f) * 0.45f * dt
+            if (e.y > 14f) {
+                respawnEmber(e, randomHeight = false)
+            }
+        }
+    }
+
+    private val panOut = FloatArray(2)
+    private fun updateAudioSpatial() {
+        audio.updateListener(playerPos.x, playerPos.y, playerPos.z, rightFlat.x, rightFlat.z)
+
+        var skG = 0f; var skP = 0f
+        for (sk in skulls1) {
+            if (!sk.active) continue
+            audio.computePanAndAtten(sk.pos.x, sk.pos.y, sk.pos.z, panOut)
+            if (panOut[1] > skG) { skG = panOut[1]; skP = panOut[0] }
+        }
+        for (sk in skulls2) {
+            if (!sk.active) continue
+            audio.computePanAndAtten(sk.pos.x, sk.pos.y, sk.pos.z, panOut)
+            if (panOut[1] > skG) { skG = panOut[1]; skP = panOut[0] }
+        }
+
+        var sqG = 0f; var sqP = 0f
+        for (sq in squids) {
+            if (!sq.active) continue
+            audio.computePanAndAtten(sq.pos.x, sq.pos.y, sq.pos.z, panOut)
+            if (panOut[1] > sqG) { sqG = panOut[1]; sqP = panOut[0] }
+        }
+
+        var ceG = 0f; var ceP = 0f
+        for (c in centipedes) {
+            if (!c.active) continue
+            audio.computePanAndAtten(c.pos.x, c.pos.y, c.pos.z, panOut)
+            if (panOut[1] > ceG) { ceG = panOut[1]; ceP = panOut[0] }
+        }
+
+        audio.updateThreatLoops(skG, skP, sqG, sqP, ceG, ceP)
+    }
+
+    private fun triggerDeath(reason: DeathReason, cause: DeathCause) {
+        if (phase != GamePhase.PLAYING) return
+        // Ward Shield absorbs lethal enemy/bolt hits (but not falling into the Void)
+        if (reason != DeathReason.VOID) {
+            if (wardInvulnTimer > 0f) return
+            if (wardCharges > 0) {
+                wardCharges--
+                wardInvulnTimer = 1.6f
+                novaFlash = 0.85f
+                cameraShake = 0.7f
+                powerUpBanner = "WARD SHATTERED"
+                powerUpBannerPulse = 1.0f
+                haptics?.levelUp()
+                audio.playLevelUpChord(1)
+                spawnBurst(playerPos.x, playerPos.y - 0.4f, playerPos.z, 24, 0.25f, 1.0f, 0.65f, 13f)
+                for (eb in enemyBolts) {
+                    if (eb.active && eb.pos.distanceSqTo(playerPos) < 10f * 10f) eb.active = false
+                }
+                for (sk in skulls1) {
+                    if (sk.active && sk.pos.distanceSqTo(playerPos) < 7.5f * 7.5f) {
+                        sk.active = false; totalKills++; skull1Kills++
+                    }
+                }
+                return
+            }
+        }
+        phase = GamePhase.DEAD
+        deathReason = reason
+        deathCause = cause
+        deathFlash = 1.0f
+        cameraShake = 0.75f
+        haptics?.playerDeath()
+        audio.playPlayerDeath(reason == DeathReason.VOID)
+        audio.updateThreatLoops(0f, 0f, 0f, 0f, 0f, 0f)
+        input.clearHeldStates()
+
+        if (elapsedSeconds > bestTimeSeconds) {
+            isNewBest = true
+            bestTimeSeconds = elapsedSeconds
+            onBestTimeCandidate(elapsedSeconds)
+        } else {
+            isNewBest = false
+        }
+        if (bestComboThisRun > 0) {
+            onBestComboCandidate(bestComboThisRun)
+        }
+        onPhaseChanged(phase)
+        emitHud()
+    }
+
+    private fun registerKill(heavy: Boolean, hitstopSec: Float = 0f) {
+        comboCount++
+        comboTimer = 3.2f
+        if (comboCount > bestComboThisRun) {
+            bestComboThisRun = comboCount
+        }
+        if (hitstopSec > hitstopRealTimer) {
+            hitstopRealTimer = hitstopSec
+        }
+        if (comboCount >= 10) {
+            tryUnlockSkin(WeaponSkin.AMETHYST)
+        }
+    }
+
+    private fun tryUnlockSkin(skin: WeaponSkin) {
+        if (skin.name in unlockedSkinNames) return
+        unlockedSkinNames = unlockedSkinNames + skin.name
+        onSkinUnlocked(skin)
+        powerUpBanner = "SKIN: ${skin.displayName}"
+        powerUpBannerPulse = 1.15f
+        audio.playLevelUpChord(powerTier)
+        haptics?.levelUp()
+    }
+
+    private fun pushThreat(x: Float, z: Float, maxRange: Float, kind: Int, alwaysShow: Boolean = false) {
+        val dx = x - playerPos.x
+        val dz = z - playerPos.z
+        val distSq = dx * dx + dz * dz
+        if (distSq > maxRange * maxRange || distSq < 0.04f) return
+        val dist = sqrt(distSq)
+        val fwd = dx * forwardFlat.x + dz * forwardFlat.z
+        val rgt = dx * rightFlat.x + dz * rightFlat.z
+        val relAngle = atan2(rgt, fwd)
+        // Skip targets comfortably inside forward center cone unless very close projectile
+        if (!alwaysShow && kotlin.math.abs(relAngle) < 0.72f) return
+        val urgency = (1f - (dist / maxRange)).coerceIn(0.15f, 1f)
+        threatScratch.add(com.example.game.data.ThreatMarker(relAngle, urgency, kind))
+    }
+
+    private fun emitHudThrottled(realDt: Float) {
+        hudEmitTimer += realDt
+        if (hudEmitTimer >= 0.032f) {
+            hudEmitTimer = 0f
+            emitHud()
+        }
+    }
+
+    private fun nextTierTarget(): Int = when (powerTier) {
+        1 -> GameConstants.TIER2_GEMS
+        2 -> GameConstants.TIER3_GEMS
+        3 -> GameConstants.TIER4_HOMING_UNSPENT
+        else -> 0
+    }
+
+    private fun emitHud() {
+        // Track highest-priority active worm (Gigapede > largest Centipede) for compact HUD HP bar
+        var trackedWorm: CentipedeEntity? = null
+        var bestScore = -1
+        for (c in centipedes) {
+            if (!c.active || c.livingSegments <= 0) continue
+            val score = (if (c.isGigapede) 100 else 0) + c.livingSegments
+            if (score > bestScore) {
+                bestScore = score
+                trackedWorm = c
+            }
+        }
+        var wormHpRatio = 0f
+        if (trackedWorm != null) {
+            var remainingHp = 0f
+            for (seg in trackedWorm.segments) {
+                if (seg.active) remainingHp += seg.hp.coerceAtLeast(0f)
+            }
+            wormHpRatio = (remainingHp / trackedWorm.initialTotalHp.coerceAtLeast(1f)).coerceIn(0f, 1f)
+        }
+
+        // Compute off-screen / behind threat indicator arcs (up to 6 most urgent)
+        threatScratch.clear()
+        if (phase == GamePhase.PLAYING) {
+            for (eb in enemyBolts) {
+                if (eb.active) pushThreat(eb.pos.x, eb.pos.z, 13.5f, kind = 1, alwaysShow = false)
+            }
+            for (ab in abominations) {
+                if (ab.active) pushThreat(ab.pos.x, ab.pos.z, 28f, kind = 3)
+            }
+            for (c in centipedes) {
+                if (!c.active) continue
+                for (seg in c.segments) {
+                    if (seg.active) {
+                        pushThreat(seg.pos.x, seg.pos.z, 24f, kind = 2)
+                        break
+                    }
+                }
+            }
+            for (sk in skulls2) {
+                if (sk.active) pushThreat(sk.pos.x, sk.pos.z, 17f, kind = 0)
+            }
+            for (sk in skulls1) {
+                if (sk.active) pushThreat(sk.pos.x, sk.pos.z, 14f, kind = 0)
+            }
+            for (cu in cultists) {
+                if (cu.active) pushThreat(cu.pos.x, cu.pos.z, 18f, kind = 0)
+            }
+            if (threatScratch.size > 6) {
+                threatScratch.sortByDescending { it.urgency + (if (it.kind >= 2) 0.25f else if (it.kind == 1) 0.35f else 0f) }
+            }
+        }
+        val activeThreats = if (threatScratch.isEmpty()) emptyList() else threatScratch.take(6)
+
+        val distFromCenter = hypot(playerPos.x, playerPos.z)
+        val voidEdgeDanger = ((distFromCenter - 18.2f) / (GameConstants.ARENA_RADIUS - 18.2f)).coerceIn(0f, 1f)
+        val speedXZ = hypot(playerVel.x, playerVel.z)
+        val baseMaxCd = when (activeWeapon) {
+            WeaponMode.DAGGERS -> if (overdriveRemaining > 0f) 0.08f else 0.21f
+            WeaponMode.VOID_LANCE -> if (overdriveRemaining > 0f) 0.14f else 0.32f
+            WeaponMode.REAPER_SCYTHE -> 1f
+        }
+        val djCharge = if (activeWeapon == WeaponMode.REAPER_SCYTHE) {
+            0f
+        } else {
+            (1f - (shotgunCooldown / baseMaxCd)).coerceIn(0f, 1f)
+        }
+        val djAimReady = activeWeapon != WeaponMode.REAPER_SCYTHE && (-lookDir.y > 0.42f) && shotgunCooldown <= 0f
+
+        latestHud = HudSnapshot(
+            phase = phase,
+            elapsedSeconds = elapsedSeconds,
+            bestTimeSeconds = bestTimeSeconds,
+            isNewBest = isNewBest,
+            deathReason = deathReason,
+            deathBreakdown = DeathBreakdown(
+                causeLabel = deathCause.displayName,
+                totalKills = totalKills,
+                squidKills = squidKills,
+                skull1Kills = skull1Kills,
+                skull2Kills = skull2Kills,
+                centipedeKills = centipedeKills,
+                gigapedeKills = gigapedeKills,
+                spiderKills = spiderKills,
+                eggKills = eggKills,
+                cultistKills = cultistKills,
+                abominationKills = abominationKills,
+                tendrilKills = tendrilKills,
+                gemsCollected = totalGemsCollected,
+                waveReached = spawnDirector.currentWave,
+                peakTier = peakTier,
+                perksTaken = perksTaken,
+                bestCombo = bestComboThisRun
+            ),
+            powerTier = powerTier,
+            totalGems = totalGemsCollected,
+            nextTierGemsTarget = nextTierTarget(),
+            homingCharges = homingCharges,
+            waveNumber = spawnDirector.currentWave,
+            totalKills = totalKills,
+            activeWeaponName = activeWeapon.label,
+            activeWeaponIndex = activeWeapon.ordinal,
+            secondaryWeaponName = lastSecondaryWeapon.label,
+            wardCharges = wardCharges,
+            overdriveRemaining = overdriveRemaining,
+            timeRiftRemaining = timeRiftRemaining,
+            powerUpBanner = powerUpBanner,
+            powerUpBannerPulse = powerUpBannerPulse,
+            perkChoices = pendingPerkChoices.map { it.title },
+            perkChoiceIds = pendingPerkChoices.map { it.name },
+            perkChoiceDescs = pendingPerkChoices.map { it.desc },
+            hitMarkerPulse = hitMarkerPulse,
+            weakPointPulse = weakPointPulse,
+            levelUpPulse = levelUpFlash,
+            shotPulse = shotPulse,
+            activeInputIsTouch = input.lastInputWasTouch,
+            isHomingTargetLocked = isHomingTargetLocked,
+            daggerJumpFlash = daggerJumpFlash,
+            magnetActive = magnetActive,
+            wormActive = trackedWorm != null,
+            wormLabel = if (trackedWorm?.isGigapede == true) "GIGAPEDE" else "CENTIPEDE",
+            wormHpRatio = wormHpRatio,
+            wormSegmentsLeft = trackedWorm?.livingSegments ?: 0,
+            wormIsGigapede = trackedWorm?.isGigapede == true,
+            comboCount = comboCount,
+            comboTimerRatio = (comboTimer / 3.2f).coerceIn(0f, 1f),
+            bestCombo = bestComboThisRun,
+            playerSpeed = speedXZ,
+            daggerJumpCharge = djCharge,
+            daggerJumpAimReady = djAimReady,
+            voidEdgeDanger = voidEdgeDanger,
+            threatMarkers = activeThreats,
+            incomingAlert = incomingAlert,
+            incomingAlertPulse = incomingAlertPulse,
+            activeSkinName = activeSkin.displayName
+        )
+    }
+}
