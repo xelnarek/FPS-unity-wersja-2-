@@ -368,19 +368,72 @@ class RetroGlRenderer(
         drawMesh(a.arenaTopMesh, 0.85f, 0.80f, 0.82f, 0.02f, 0.01f, 0.015f)
         drawMesh(a.arenaRimMesh, 0.55f, 0.50f, 0.54f, 0.01f, 0.005f, 0.01f)
 
-        // Subtle glowing obsidian edge markers so players read the 24m abyss rim clearly
+        // Glowing obsidian edge markers (intensify slightly when any boss enrages)
+        var anyBossEnraged = false
+        for (c in simulation.centipedes) {
+            if (c.active && c.enraged) { anyBossEnraged = true; break }
+        }
+        if (!anyBossEnraged) {
+            for (ab in simulation.abominations) {
+                if (ab.active && ab.enraged) { anyBossEnraged = true; break }
+            }
+        }
+        val tSec = simulation.elapsedSeconds.toFloat()
+        val edgePulse = 0.85f + 0.15f * sin(tSec * 3.4f)
+        val edgeR = if (anyBossEnraged) 1.25f * edgePulse else 0.94f * edgePulse
+        val edgeG = if (anyBossEnraged) 0.14f else 0.18f * edgePulse
+        val edgeB = if (anyBossEnraged) 0.10f else 0.07f
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, a.whiteTextureId)
-        drawMesh(a.arenaEdgeRuneMesh, 0.25f, 0.08f, 0.06f, 0.92f, 0.16f, 0.06f)
+        drawMesh(a.arenaEdgeRuneMesh, 0.25f, 0.08f, 0.06f, edgeR, edgeG, edgeB)
 
-        // Low obsidian cover pillars (intercept EnemyBolts & daggers, standable on top)
-        val pulse = 0.72f + 0.28f * sin(simulation.elapsedSeconds.toFloat() * 2.6f)
-        for (p in com.example.game.engine.GameConstants.ARENA_PILLARS) {
+        // Low obsidian cover pillars with pulsing body rune & floating crown halo
+        val pulse = 0.74f + 0.26f * sin(tSec * 2.6f)
+        for (idx in com.example.game.engine.GameConstants.ARENA_PILLARS.indices) {
+            val p = com.example.game.engine.GameConstants.ARENA_PILLARS[idx]
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, a.stoneTextureId)
             Matrix.setIdentityM(modelMatrix, 0)
             Matrix.translateM(modelMatrix, 0, p.x, 0f, p.z)
             drawMesh(a.pillarBodyMesh, 0.68f, 0.64f, 0.70f, 0.06f, 0.04f, 0.05f)
+
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, a.whiteTextureId)
-            drawMesh(a.pillarRuneMesh, 0.25f, 0.06f, 0.04f, 1.15f * pulse, 0.34f * pulse, 0.10f)
+            drawMesh(a.pillarRuneMesh, 0.25f, 0.06f, 0.04f, 1.18f * pulse, 0.36f * pulse, 0.11f)
+
+            // Rotating emissive rune ring crowning each cover pillar
+            Matrix.setIdentityM(modelMatrix, 0)
+            Matrix.translateM(modelMatrix, 0, p.x, p.height + 0.08f, p.z)
+            Matrix.rotateM(modelMatrix, 0, 90f, 1f, 0f, 0f)
+            Matrix.rotateM(modelMatrix, 0, tSec * (28f + idx * 5f), 0f, 0f, 1f)
+            Matrix.scaleM(modelMatrix, 0, 2.35f, 2.35f, 1.0f)
+            drawMesh(
+                a.haloRingMesh,
+                0f, 0f, 0f,
+                (if (anyBossEnraged) 1.3f else 1.0f) * 0.62f * pulse,
+                (if (anyBossEnraged) 0.18f else 0.28f) * pulse,
+                0.08f * pulse
+            )
+        }
+
+        // Additive floor shockwave ring on Tier-Up or Void Nova / Ward Shatter
+        val nova = simulation.getNovaFlash()
+        val lvl = simulation.levelUpFlash
+        if (nova > 0.02f || lvl > 0.02f) {
+            val strength = maxOf(nova, lvl)
+            val isNova = nova >= lvl
+            val ringRadius = (1f - strength) * 19f + 2.2f
+            GLES30.glEnable(GLES30.GL_BLEND)
+            GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE)
+            GLES30.glDepthMask(false)
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, a.whiteTextureId)
+            Matrix.setIdentityM(modelMatrix, 0)
+            Matrix.translateM(modelMatrix, 0, simulation.playerPos.x, 0.09f, simulation.playerPos.z)
+            Matrix.rotateM(modelMatrix, 0, 90f, 1f, 0f, 0f)
+            Matrix.scaleM(modelMatrix, 0, ringRadius, ringRadius, 1f)
+            val rr = if (isNova) 0.78f * strength * 1.8f else 1.0f * strength * 1.9f
+            val rg = if (isNova) 0.24f * strength * 1.8f else 0.78f * strength * 1.9f
+            val rb = if (isNova) 1.0f * strength * 1.8f else 0.22f * strength * 1.9f
+            drawMesh(a.haloRingMesh, 0f, 0f, 0f, rr, rg, rb)
+            GLES30.glDepthMask(true)
+            GLES30.glDisable(GLES30.GL_BLEND)
         }
     }
 
@@ -732,6 +785,11 @@ class RetroGlRenderer(
         for (s in simulation.sparks) {
             if (!s.active) continue
             val ratio = (s.life / s.maxLife).coerceIn(0f, 1f)
+            // Subtle white-hot core when freshly spawned, cooling into the slot's retro hue
+            val hot = ((ratio - 0.65f) / 0.35f).coerceIn(0f, 1f) * 0.42f
+            val er = (s.r + (1f - s.r) * hot)
+            val eg = (s.g + (1f - s.g) * hot)
+            val eb = (s.b + (1f - s.b) * hot)
             Matrix.setIdentityM(modelMatrix, 0)
             Matrix.translateM(modelMatrix, 0, s.pos.x, s.pos.y, s.pos.z)
             when (s.style) {
@@ -744,11 +802,11 @@ class RetroGlRenderer(
                         )
                     ).toFloat()
                     val thick = s.scale * (0.42f + ratio * 0.58f)
-                    val length = s.scale * (4.2f + (1f - ratio) * 2.2f)
+                    val length = s.scale * (4.3f + (1f - ratio) * 2.4f)
                     Matrix.rotateM(modelMatrix, 0, yawDeg, 0f, 1f, 0f)
                     Matrix.rotateM(modelMatrix, 0, pitchDeg, 1f, 0f, 0f)
                     Matrix.scaleM(modelMatrix, 0, thick, thick, length)
-                    drawMesh(a.sparkMesh, 0f, 0f, 0f, s.r * ratio * 1.75f, s.g * ratio * 1.75f, s.b * ratio * 1.75f)
+                    drawMesh(a.sparkMesh, 0f, 0f, 0f, er * ratio * 1.85f, eg * ratio * 1.85f, eb * ratio * 1.85f)
                 }
                 com.example.game.engine.TrailStyle.VORTEX -> {
                     val yawDeg = Math.toDegrees(kotlin.math.atan2(-s.dirX, -s.dirZ).toDouble()).toFloat()
@@ -763,10 +821,10 @@ class RetroGlRenderer(
                     Matrix.rotateM(modelMatrix, 0, pitchDeg, 1f, 0f, 0f)
                     Matrix.rotateM(modelMatrix, 0, s.spinPhase, 0f, 0f, 1f)
                     Matrix.scaleM(modelMatrix, 0, ringScale, ringScale, 1f)
-                    drawMesh(a.haloRingMesh, 0f, 0f, 0f, s.r * ratio * 1.55f, s.g * ratio * 1.55f, s.b * ratio * 1.55f)
+                    drawMesh(a.haloRingMesh, 0f, 0f, 0f, er * ratio * 1.65f, eg * ratio * 1.65f, eb * ratio * 1.65f)
                 }
                 com.example.game.engine.TrailStyle.SMOKE -> {
-                    val puffScale = s.scale * (0.85f + (1f - ratio) * 1.45f)
+                    val puffScale = s.scale * (0.85f + (1f - ratio) * 1.55f)
                     Matrix.rotateM(modelMatrix, 0, s.spinPhase, 0.4f, 1f, 0.25f)
                     Matrix.scaleM(modelMatrix, 0, puffScale, puffScale, puffScale)
                     val dim = 0.26f + ratio * 0.48f
@@ -777,9 +835,9 @@ class RetroGlRenderer(
                     )
                 }
                 else -> {
-                    val sc = s.scale * (0.4f + ratio * 0.8f)
+                    val sc = s.scale * (0.4f + ratio * 0.85f)
                     Matrix.scaleM(modelMatrix, 0, sc, sc, sc)
-                    drawMesh(a.sparkMesh, 0f, 0f, 0f, s.r * ratio * 1.6f, s.g * ratio * 1.6f, s.b * ratio * 1.6f)
+                    drawMesh(a.sparkMesh, 0f, 0f, 0f, er * ratio * 1.7f, eg * ratio * 1.7f, eb * ratio * 1.7f)
                 }
             }
         }

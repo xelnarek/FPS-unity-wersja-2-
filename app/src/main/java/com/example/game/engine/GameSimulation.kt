@@ -186,7 +186,7 @@ class GameSimulation(
             wardCharges++
         }
         pendingPerkChoices = emptyList()
-        powerUpBanner = "PERK: ${chosen.title}"
+        powerUpBanner = "DAR: ${chosen.title}"
         powerUpBannerPulse = 1.0f
         levelUpFlash = 0.65f
         haptics?.levelUp()
@@ -1658,7 +1658,7 @@ class GameSimulation(
         }
         if (isGigapede) {
             spawnTelegraph(x, z, 1.0f, 0.72f, 0.14f)
-            powerUpBanner = "GIGAPEDE"
+            powerUpBanner = "GIGAPED"
             powerUpBannerPulse = 0.85f
         } else {
             spawnTelegraph(x, z, 0.9f, 0.18f, 0.18f)
@@ -1758,7 +1758,7 @@ class GameSimulation(
         audio.playCentipedeSplit(splitX, splitY, splitZ)
         haptics?.centipedeSplit()
         spawnBurst(splitX, splitY, splitZ, 22, 1.0f, 0.38f, 0.14f, 11.5f)
-        powerUpBanner = "SPLIT!"
+        powerUpBanner = "ROZPAD!"
         powerUpBannerPulse = 0.72f
     }
 
@@ -1980,7 +1980,7 @@ class GameSimulation(
                 }
                 if (remHp / c.initialTotalHp < 0.35f) {
                     c.enraged = true
-                    powerUpBanner = "GIGAPEDE ENRAGE!"
+                    powerUpBanner = "SZAŁ GIGAPEDA!"
                     powerUpBannerPulse = 1.15f
                     cameraShake = maxOf(cameraShake, 0.58f)
                     audio.playEnrageSting()
@@ -2213,7 +2213,7 @@ class GameSimulation(
             // Elder Eye Abomination enrage phase below 35% HP
             if (!ab.enraged && ab.maxHp > 0f && (ab.hp / ab.maxHp) < 0.35f) {
                 ab.enraged = true
-                powerUpBanner = "ELDER EYE ENRAGE!"
+                powerUpBanner = "SZAŁ PRADAWNEGO OKA!"
                 powerUpBannerPulse = 1.15f
                 cameraShake = maxOf(cameraShake, 0.58f)
                 audio.playEnrageSting()
@@ -2744,7 +2744,7 @@ class GameSimulation(
                 wardInvulnTimer = 1.6f
                 novaFlash = 0.85f
                 cameraShake = 0.7f
-                powerUpBanner = "WARD SHATTERED"
+                powerUpBanner = "TARCZA ROZBITA"
                 powerUpBannerPulse = 1.0f
                 haptics?.levelUp()
                 audio.playLevelUpChord(1)
@@ -2811,7 +2811,7 @@ class GameSimulation(
         if (skin.name in unlockedSkinNames) return
         unlockedSkinNames = unlockedSkinNames + skin.name
         onSkinUnlocked(skin)
-        powerUpBanner = "SKIN: ${skin.displayName}"
+        powerUpBanner = "SKÓRKA: ${skin.displayName}"
         powerUpBannerPulse = 1.15f
         audio.playLevelUpChord(powerTier)
         haptics?.levelUp()
@@ -2950,6 +2950,7 @@ class GameSimulation(
             activeWeaponName = activeWeapon.label,
             activeWeaponIndex = activeWeapon.ordinal,
             secondaryWeaponName = lastSecondaryWeapon.label,
+            secondaryWeaponIndex = lastSecondaryWeapon.ordinal,
             wardCharges = wardCharges,
             overdriveRemaining = overdriveRemaining,
             timeRiftRemaining = timeRiftRemaining,
@@ -2967,7 +2968,7 @@ class GameSimulation(
             daggerJumpFlash = daggerJumpFlash,
             magnetActive = magnetActive,
             wormActive = trackedWorm != null,
-            wormLabel = if (trackedWorm?.isGigapede == true) "GIGAPEDE" else "CENTIPEDE",
+            wormLabel = if (trackedWorm?.isGigapede == true) "GIGAPED" else "STONOGA",
             wormHpRatio = wormHpRatio,
             wormSegmentsLeft = trackedWorm?.livingSegments ?: 0,
             wormIsGigapede = trackedWorm?.isGigapede == true,

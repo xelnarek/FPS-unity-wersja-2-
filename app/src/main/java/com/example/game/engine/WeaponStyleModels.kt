@@ -10,13 +10,13 @@ enum class WeaponStyleSlot(
     val previewWeapon: WeaponMode,
     val tierLevel: Int
 ) {
-    DAGGER_T1("T1", "DAGGER TIER 1", WeaponMode.DAGGERS, 1),
-    DAGGER_T2("T2", "DAGGER TIER 2", WeaponMode.DAGGERS, 2),
-    DAGGER_T3("T3", "DAGGER TIER 3", WeaponMode.DAGGERS, 3),
-    DAGGER_T4("T4", "DAGGER TIER 4", WeaponMode.DAGGERS, 4),
-    VOID_LANCE("LANCE", "VOID LANCE", WeaponMode.VOID_LANCE, 2),
-    REAPER_SCYTHE("SCYTHE", "REAPER SCYTHE", WeaponMode.REAPER_SCYTHE, 3),
-    HOMING("HOME", "HOMING VOLLEY", WeaponMode.DAGGERS, 4);
+    DAGGER_T1("P1", "SZTYLETY POZ. 1", WeaponMode.DAGGERS, 1),
+    DAGGER_T2("P2", "SZTYLETY POZ. 2", WeaponMode.DAGGERS, 2),
+    DAGGER_T3("P3", "SZTYLETY POZ. 3", WeaponMode.DAGGERS, 3),
+    DAGGER_T4("P4", "SZTYLETY POZ. 4", WeaponMode.DAGGERS, 4),
+    VOID_LANCE("LANCA", "LANCA OTCHŁANI", WeaponMode.VOID_LANCE, 2),
+    REAPER_SCYTHE("KOSA", "KOSA ŻNIWIARZA", WeaponMode.REAPER_SCYTHE, 3),
+    HOMING("SAM.", "SALWA SAMONAPR.", WeaponMode.DAGGERS, 4);
 
     companion object {
         fun forProjectile(weaponKind: WeaponMode, isHoming: Boolean, tier: Int): WeaponStyleSlot = when {
@@ -36,11 +36,11 @@ enum class WeaponStyleSlot(
 }
 
 enum class TrailStyle(val label: String) {
-    NONE("OFF"),
-    EMBERS("EMBERS"),
-    RIBBON("RIBBON"),
-    VORTEX("VORTEX"),
-    SMOKE("SMOKE")
+    NONE("WYŁ"),
+    EMBERS("ISKRY"),
+    RIBBON("WSTĘGA"),
+    VORTEX("WIR"),
+    SMOKE("DYM")
 }
 
 data class RetroPalettePreset(
@@ -52,13 +52,13 @@ data class RetroPalettePreset(
 )
 
 val RETRO_PALETTE_PRESETS: List<RetroPalettePreset> = listOf(
-    RetroPalettePreset("EMBER", "EMBER", 1.00f, 0.42f, 0.10f),
-    RetroPalettePreset("CRT_AMBER", "AMBER", 1.00f, 0.72f, 0.14f),
-    RetroPalettePreset("PHOSPHOR", "CRT GRN", 0.20f, 1.00f, 0.40f),
+    RetroPalettePreset("EMBER", "ŻAR", 1.00f, 0.42f, 0.10f),
+    RetroPalettePreset("CRT_AMBER", "BURSZT.", 1.00f, 0.72f, 0.14f),
+    RetroPalettePreset("PHOSPHOR", "CRT ZIE.", 0.20f, 1.00f, 0.40f),
     RetroPalettePreset("CGA_MAG", "CGA MAG", 1.00f, 0.22f, 0.92f),
     RetroPalettePreset("SYNTH", "SYNTH", 0.64f, 0.24f, 1.00f),
-    RetroPalettePreset("ICE_CYAN", "ICE CYN", 0.18f, 0.92f, 1.00f),
-    RetroPalettePreset("BLOOD", "CRIMSON", 1.00f, 0.12f, 0.22f),
+    RetroPalettePreset("ICE_CYAN", "LÓD CYN", 0.18f, 0.92f, 1.00f),
+    RetroPalettePreset("BLOOD", "KREW", 1.00f, 0.12f, 0.22f),
     RetroPalettePreset("SOLAR", "SOLAR", 1.00f, 0.92f, 0.42f)
 )
 

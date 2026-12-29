@@ -5,11 +5,18 @@ import android.content.Context
 import android.opengl.GLSurfaceView
 import android.view.MotionEvent
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -41,6 +48,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -48,9 +56,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -76,8 +86,8 @@ import com.example.ui.theme.ObsidianSurface
 import kotlin.math.roundToInt
 
 /**
- * Full-screen 3D rotating weapon skin gallery modal with interactive drag-to-orbit,
- * weapon model switcher (Daggers / Void Lance / Reaper Scythe), and challenge progress cards.
+ * Full-screen 3D rotating weapon skin gallery modal with responsive portrait/landscape layout,
+ * drag-to-orbit viewport, animated progress bar, and Palette & Particle Trail Studio tab.
  */
 @Composable
 fun WeaponSkinGalleryOverlay(
@@ -95,7 +105,7 @@ fun WeaponSkinGalleryOverlay(
     BackHandler(onBack = onClose)
 
     val initialSkin = WeaponSkin.entries.firstOrNull { it.name == settings.selectedSkinName } ?: WeaponSkin.EMBER
-    var studioTab by remember { mutableStateOf(0) } // 0 = SKINS, 1 = PALETTE & TRAILS
+    var studioTab by remember { mutableIntStateOf(0) } // 0 = SKÓRKI, 1 = PALETA I SMUGI
     var previewSkin by remember { mutableStateOf(initialSkin) }
     var previewWeapon by remember { mutableStateOf(WeaponMode.DAGGERS) }
     var selectedSlot by remember { mutableStateOf(WeaponStyleSlot.DAGGER_T1) }
@@ -110,7 +120,12 @@ fun WeaponSkinGalleryOverlay(
     resolveWeaponSlotRgb(selectedSlot, activeSlotStyle, equippedSkin, slotRgbOut)
     val slotEffectiveColor = Color(slotRgbOut[0], slotRgbOut[1], slotRgbOut[2], 1f)
 
-    val skinAccent = if (studioTab == 1) slotEffectiveColor else Color(previewSkin.r, previewSkin.g, previewSkin.b, 1f)
+    val targetAccent = if (studioTab == 1) slotEffectiveColor else Color(previewSkin.r, previewSkin.g, previewSkin.b, 1f)
+    val skinAccent by animateColorAsState(
+        targetValue = targetAccent,
+        animationSpec = tween(180),
+        label = "gallery_accent"
+    )
 
     val slotColorMap = remember(settings.weaponStyles, equippedSkin) {
         val tmp = FloatArray(3)
@@ -172,497 +187,643 @@ fun WeaponSkinGalleryOverlay(
             .fillMaxSize()
             .background(AbyssBlack.copy(alpha = 0.90f))
             .safeDrawingPadding()
-            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .padding(horizontal = 14.dp, vertical = 8.dp)
             .testTag("skin_gallery_overlay")
     ) {
-        Column(
+        BoxWithConstraints(
             modifier = Modifier
-                .widthIn(max = 720.dp)
+                .widthIn(max = 740.dp)
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(4.dp))
-                .background(ObsidianSurface.copy(alpha = 0.98f))
-                .border(1.dp, skinAccent.copy(alpha = 0.55f), RoundedCornerShape(4.dp))
-                .padding(14.dp)
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Top bar: Back, Gallery Title, Unlocked count, Reset Camera
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    IconButton(
-                        onClick = onClose,
-                        modifier = Modifier.testTag("skin_gallery_close_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(R.string.action_back),
-                            tint = BoneIvory
-                        )
-                    }
-                    Column {
-                        Text(
-                            text = stringResource(R.string.gallery_title),
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                letterSpacing = 2.sp,
-                                fontWeight = FontWeight.Bold
-                            ),
-                            color = BoneIvory
-                        )
-                        Text(
-                            text = "${settings.unlockedSkins.size}/${WeaponSkin.entries.size} ${stringResource(R.string.gallery_unlocked_count)}",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = MonoFontFamily,
-                                fontSize = 10.sp
-                            ),
-                            color = InfernalGold
-                        )
-                    }
-                }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    listOf(
-                        0 to stringResource(R.string.gallery_tab_skins),
-                        1 to stringResource(R.string.gallery_tab_palette)
-                    ).forEach { (tabIdx, tabLabel) ->
-                        val active = studioTab == tabIdx
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .height(48.dp)
-                                .clip(RoundedCornerShape(2.dp))
-                                .background(if (active) skinAccent.copy(alpha = 0.24f) else ObsidianElevated)
-                                .border(
-                                    1.dp,
-                                    if (active) skinAccent else ObsidianBorder,
-                                    RoundedCornerShape(2.dp)
-                                )
-                                .clickable { studioTab = tabIdx }
-                                .padding(horizontal = 10.dp)
-                                .testTag(if (tabIdx == 0) "gallery_tab_skins" else "gallery_tab_palette")
-                        ) {
-                            Text(
-                                text = tabLabel,
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontFamily = MonoFontFamily,
-                                    fontSize = 9.sp,
-                                    letterSpacing = 1.sp,
-                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Normal
-                                ),
-                                color = if (active) BoneIvory else AshBone
-                            )
-                        }
-                    }
-                    IconButton(
-                        onClick = { renderer.resetCamera() },
-                        modifier = Modifier.testTag("skin_gallery_reset_cam_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Refresh,
-                            contentDescription = stringResource(R.string.gallery_reset_view),
-                            tint = AshBone
-                        )
-                    }
-                }
-            }
+            val isNarrow = maxWidth < 560.dp
+            val viewportHeight = if (isNarrow) 172.dp else 196.dp
 
-            // Main Split Layout: 3D Rotating Viewport (left) + Challenge Details (right)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                verticalAlignment = Alignment.Top
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(ObsidianSurface.copy(alpha = 0.98f))
+                    .border(1.dp, skinAccent.copy(alpha = 0.58f), RoundedCornerShape(4.dp))
+                    .padding(12.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // Interactive 3D OpenGL ES 3.0 rotating viewport
-                Column(
-                    modifier = Modifier.weight(1.18f),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(AbyssBlack)
-                            .border(1.dp, skinAccent.copy(alpha = 0.72f), RoundedCornerShape(4.dp))
-                            .testTag("skin_gallery_3d_viewport")
-                    ) {
-                        // Crisp non-overlapping status strip above GL surface
+                // Top bar: Back, Gallery Title, Tabs, Reset Camera
+                if (isNarrow) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(ObsidianElevated.copy(alpha = 0.85f))
-                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                            modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text(
-                                text = stringResource(R.string.gallery_drag_hint),
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontFamily = MonoFontFamily,
-                                    fontSize = 9.sp
-                                ),
-                                color = AshBone.copy(alpha = 0.88f)
-                            )
-                            if (!isUnlocked) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                IconButton(
+                                    onClick = onClose,
+                                    modifier = Modifier.testTag("skin_gallery_close_button")
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Filled.Lock,
-                                        contentDescription = stringResource(R.string.gallery_locked),
-                                        tint = AshBone,
-                                        modifier = Modifier.size(11.dp)
+                                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                        contentDescription = stringResource(R.string.action_back),
+                                        tint = BoneIvory
+                                    )
+                                }
+                                Column {
+                                    Text(
+                                        text = stringResource(R.string.gallery_title),
+                                        style = MaterialTheme.typography.titleMedium.copy(
+                                            letterSpacing = 1.6.sp,
+                                            fontWeight = FontWeight.Bold
+                                        ),
+                                        color = BoneIvory,
+                                        maxLines = 1
                                     )
                                     Text(
-                                        text = stringResource(R.string.gallery_locked),
+                                        text = "${settings.unlockedSkins.size}/${WeaponSkin.entries.size} ${stringResource(R.string.gallery_unlocked_count)}",
                                         style = MaterialTheme.typography.labelSmall.copy(
                                             fontFamily = MonoFontFamily,
                                             fontSize = 9.sp
                                         ),
-                                        color = AshBone
+                                        color = InfernalGold
                                     )
                                 }
-                            } else {
-                                Text(
-                                    text = if (studioTab == 1) "${selectedSlot.shortLabel} · ${activeSlotStyle.trailStyle.label}" else previewWeapon.label,
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontFamily = MonoFontFamily,
-                                        fontSize = 9.sp
-                                    ),
-                                    color = skinAccent
+                            }
+                            IconButton(
+                                onClick = { renderer.resetCamera() },
+                                modifier = Modifier.testTag("skin_gallery_reset_cam_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Refresh,
+                                    contentDescription = stringResource(R.string.gallery_reset_view),
+                                    tint = AshBone
                                 )
                             }
                         }
-
-                        AndroidView(
-                            factory = { ctx ->
-                                WeaponPreviewGlSurfaceView(ctx, renderer).also {
-                                    surfaceRef = it
-                                }
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(190.dp)
-                        )
-                    }
-
-                    // Weapon model preview selector chips (in Skins tab)
-                    if (studioTab == 0) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            WeaponMode.entries.forEach { mode ->
-                                val selected = previewWeapon == mode
-                                Box(
-                                    contentAlignment = Alignment.Center,
+                            listOf(
+                                0 to stringResource(R.string.gallery_tab_skins),
+                                1 to stringResource(R.string.gallery_tab_palette)
+                            ).forEach { (tabIdx, tabLabel) ->
+                                GalleryTabButton(
+                                    label = tabLabel,
+                                    active = studioTab == tabIdx,
+                                    accent = skinAccent,
+                                    onClick = { studioTab = tabIdx },
                                     modifier = Modifier
                                         .weight(1f)
-                                        .height(48.dp)
-                                        .clip(RoundedCornerShape(2.dp))
-                                        .background(if (selected) skinAccent.copy(alpha = 0.22f) else ObsidianElevated)
-                                        .border(
-                                            1.dp,
-                                            if (selected) skinAccent else ObsidianBorder,
-                                            RoundedCornerShape(2.dp)
-                                        )
-                                        .clickable { previewWeapon = mode }
-                                        .testTag("gallery_weapon_${mode.name.lowercase()}")
-                                ) {
-                                    Text(
-                                        text = mode.label,
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            fontFamily = MonoFontFamily,
-                                            fontSize = 10.sp
-                                        ),
-                                        color = if (selected) BoneIvory else AshBone
-                                    )
-                                }
+                                        .testTag(if (tabIdx == 0) "gallery_tab_skins" else "gallery_tab_palette")
+                                )
                             }
                         }
-                    } else {
-                        // Compact live readout strip underneath 3D trail preview
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(2.dp))
-                                .background(ObsidianElevated.copy(alpha = 0.9f))
-                                .border(1.dp, ObsidianBorder, RoundedCornerShape(2.dp))
-                                .padding(horizontal = 8.dp, vertical = 6.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "MODEL: ${selectedSlot.previewWeapon.label}",
-                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily, fontSize = 9.sp),
-                                color = BoneIvory
-                            )
-                            Text(
-                                text = "TRAIL: ${activeSlotStyle.trailStyle.label} ${(activeSlotStyle.trailIntensity * 100).roundToInt()}%",
-                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily, fontSize = 9.sp),
-                                color = skinAccent
-                            )
-                        }
                     }
-                }
-
-                // Right Column: Challenge Details OR Palette & Trail Studio Controls
-                if (studioTab == 1) {
-                    WeaponPaletteStudioControls(
-                        slot = selectedSlot,
-                        style = activeSlotStyle,
-                        effectiveColor = slotEffectiveColor,
-                        onSelectPreset = { preset -> onSelectSlotPreset(selectedSlot, preset) },
-                        onRgbChange = { r, g, b -> onUpdateSlotRgb(selectedSlot, r, g, b) },
-                        onTrailStyleChange = { tStyle -> onUpdateSlotTrail(selectedSlot, tStyle, activeSlotStyle.trailIntensity) },
-                        onTrailIntensityChange = { density -> onUpdateSlotTrail(selectedSlot, activeSlotStyle.trailStyle, density) },
-                        onApplyDaggers = { onApplyStyleToDaggers(selectedSlot) },
-                        onApplyAll = { onApplyStyleToAll(selectedSlot) },
-                        onResetSlot = { onResetSlotStyle(selectedSlot) },
-                        modifier = Modifier.weight(1.12f)
-                    )
                 } else {
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(ObsidianElevated.copy(alpha = 0.92f))
-                        .border(1.dp, ObsidianBorder, RoundedCornerShape(4.dp))
-                        .padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
                     Row(
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(14.dp)
-                                .clip(CircleShape)
-                                .background(skinAccent)
-                                .border(1.dp, BoneIvory.copy(alpha = 0.7f), CircleShape)
-                        )
-                        Text(
-                            text = previewSkin.displayName,
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontFamily = MonoFontFamily,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 2.sp
-                            ),
-                            color = skinAccent,
-                            modifier = Modifier.testTag("gallery_selected_skin_name")
-                        )
-                    }
-
-                    val (challengeDesc, progressRatio, progressLabel) = challengeProgressFor(
-                        skin = previewSkin,
-                        settings = settings,
-                        unlocked = isUnlocked
-                    )
-
-                    Text(
-                        text = challengeDesc,
-                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
-                        color = BoneIvory.copy(alpha = 0.92f)
-                    )
-
-                    // Challenge Progress Bar
-                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = if (isUnlocked) stringResource(R.string.gallery_status_done) else stringResource(R.string.gallery_status_progress),
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-                                color = if (isUnlocked) InfernalGold else AshBone
-                            )
-                            Text(
-                                text = progressLabel,
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontFamily = MonoFontFamily,
-                                    fontSize = 9.sp
-                                ),
-                                color = BoneIvory
-                            )
-                        }
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(7.dp)
-                                .clip(RoundedCornerShape(2.dp))
-                                .background(AbyssBlack)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth(progressRatio.coerceIn(0f, 1f))
-                                    .fillMaxHeight()
-                                    .background(if (isUnlocked) skinAccent else InfernalEmber)
-                            )
-                        }
-                    }
-
-                    Spacer(Modifier.height(4.dp))
-
-                    // Equip / Equipped / Locked action button
-                    Button(
-                        onClick = { onSelectSkin(previewSkin) },
-                        enabled = isUnlocked && !isEquipped,
-                        shape = RoundedCornerShape(2.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = skinAccent,
-                            disabledContainerColor = if (isEquipped) InfernalGold.copy(alpha = 0.22f) else ObsidianSurface
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .border(
-                                1.dp,
-                                when {
-                                    isEquipped -> InfernalGold
-                                    isUnlocked -> skinAccent
-                                    else -> ObsidianBorder
-                                },
-                                RoundedCornerShape(2.dp)
-                            )
-                            .testTag("gallery_equip_button")
-                    ) {
-                        when {
-                            isEquipped -> {
-                                Icon(
-                                    imageVector = Icons.Filled.Check,
-                                    contentDescription = stringResource(R.string.gallery_equipped),
-                                    tint = InfernalGold,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = stringResource(R.string.gallery_equipped),
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = InfernalGold
-                                )
-                            }
-                            isUnlocked -> {
-                                Text(
-                                    text = stringResource(R.string.gallery_equip),
-                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                    color = AbyssBlack
-                                )
-                            }
-                            else -> {
-                                Icon(
-                                    imageVector = Icons.Filled.Lock,
-                                    contentDescription = stringResource(R.string.gallery_locked),
-                                    tint = AshBone,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = previewSkin.requirementLabel,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = AshBone
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-            }
-
-            // Bottom Strip: All 5 Skin Selector Chips OR 7 Weapon/Tier Style Slots
-            if (studioTab == 1) {
-                WeaponSlotSelectorRail(
-                    selectedSlot = selectedSlot,
-                    slotColors = slotColorMap,
-                    customizedSlots = customizedSlots,
-                    onSelectSlot = { selectedSlot = it }
-                )
-            } else {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                WeaponSkin.entries.forEach { skin ->
-                    val unlocked = skin == WeaponSkin.EMBER || skin.name in settings.unlockedSkins
-                    val selected = previewSkin == skin
-                    val equipped = settings.selectedSkinName == skin.name && unlocked
-                    val chipAccent = Color(skin.r, skin.g, skin.b, 1f)
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center,
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(52.dp)
-                            .clip(RoundedCornerShape(3.dp))
-                            .background(
-                                when {
-                                    selected -> chipAccent.copy(alpha = 0.25f)
-                                    unlocked -> ObsidianElevated
-                                    else -> AbyssBlack.copy(alpha = 0.7f)
-                                }
-                            )
-                            .border(
-                                width = if (selected) 2.dp else 1.dp,
-                                color = when {
-                                    selected -> chipAccent
-                                    equipped -> InfernalGold
-                                    unlocked -> chipAccent.copy(alpha = 0.48f)
-                                    else -> ObsidianBorder.copy(alpha = 0.55f)
-                                },
-                                shape = RoundedCornerShape(3.dp)
-                            )
-                            .clickable { previewSkin = skin }
-                            .padding(horizontal = 4.dp)
-                            .testTag("gallery_skin_chip_${skin.name.lowercase()}")
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Box(
+                            IconButton(
+                                onClick = onClose,
+                                modifier = Modifier.testTag("skin_gallery_close_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = stringResource(R.string.action_back),
+                                    tint = BoneIvory
+                                )
+                            }
+                            Column {
+                                Text(
+                                    text = stringResource(R.string.gallery_title),
+                                    style = MaterialTheme.typography.titleMedium.copy(
+                                        letterSpacing = 2.sp,
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    color = BoneIvory
+                                )
+                                Text(
+                                    text = "${settings.unlockedSkins.size}/${WeaponSkin.entries.size} ${stringResource(R.string.gallery_unlocked_count)}",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = MonoFontFamily,
+                                        fontSize = 10.sp
+                                    ),
+                                    color = InfernalGold
+                                )
+                            }
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf(
+                                0 to stringResource(R.string.gallery_tab_skins),
+                                1 to stringResource(R.string.gallery_tab_palette)
+                            ).forEach { (tabIdx, tabLabel) ->
+                                GalleryTabButton(
+                                    label = tabLabel,
+                                    active = studioTab == tabIdx,
+                                    accent = skinAccent,
+                                    onClick = { studioTab = tabIdx },
+                                    modifier = Modifier.testTag(if (tabIdx == 0) "gallery_tab_skins" else "gallery_tab_palette")
+                                )
+                            }
+                            IconButton(
+                                onClick = { renderer.resetCamera() },
+                                modifier = Modifier.testTag("skin_gallery_reset_cam_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Refresh,
+                                    contentDescription = stringResource(R.string.gallery_reset_view),
+                                    tint = AshBone
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Viewport section (shared between stacked portrait & split landscape layouts)
+                val viewportSection: @Composable (Modifier) -> Unit = { mod ->
+                    Column(
+                        modifier = mod,
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(AbyssBlack)
+                                .border(1.dp, skinAccent.copy(alpha = 0.72f), RoundedCornerShape(4.dp))
+                                .testTag("skin_gallery_3d_viewport")
+                        ) {
+                            Row(
                                 modifier = Modifier
-                                    .size(8.dp)
-                                    .clip(CircleShape)
-                                    .background(if (unlocked) chipAccent else AshBone.copy(alpha = 0.35f))
-                            )
-                            Text(
-                                text = skin.displayName,
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontFamily = MonoFontFamily,
-                                    fontSize = 9.sp,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
-                                ),
-                                color = if (unlocked) BoneIvory else AshBone.copy(alpha = 0.5f),
-                                maxLines = 1
+                                    .fillMaxWidth()
+                                    .background(ObsidianElevated.copy(alpha = 0.85f))
+                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.gallery_drag_hint),
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = MonoFontFamily,
+                                        fontSize = 8.5.sp
+                                    ),
+                                    color = AshBone.copy(alpha = 0.88f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (!isUnlocked) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Lock,
+                                            contentDescription = stringResource(R.string.gallery_locked),
+                                            tint = AshBone,
+                                            modifier = Modifier.size(11.dp)
+                                        )
+                                        Text(
+                                            text = stringResource(R.string.gallery_locked),
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontFamily = MonoFontFamily,
+                                                fontSize = 8.5.sp
+                                            ),
+                                            color = AshBone
+                                        )
+                                    }
+                                } else {
+                                    Text(
+                                        text = if (studioTab == 1) "${selectedSlot.shortLabel} · ${activeSlotStyle.trailStyle.label}" else previewWeapon.label,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFamily = MonoFontFamily,
+                                            fontSize = 8.5.sp
+                                        ),
+                                        color = skinAccent,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+
+                            AndroidView(
+                                factory = { ctx ->
+                                    WeaponPreviewGlSurfaceView(ctx, renderer).also {
+                                        surfaceRef = it
+                                    }
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(viewportHeight)
                             )
                         }
-                        Text(
-                            text = when {
-                                equipped -> "EQUIPPED"
-                                unlocked -> "UNLOCKED"
-                                else -> skin.requirementLabel
-                            },
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp),
-                            color = when {
-                                equipped -> InfernalGold
-                                unlocked -> chipAccent.copy(alpha = 0.85f)
-                                else -> AshBone.copy(alpha = 0.55f)
-                            },
-                            maxLines = 1
+
+                        if (studioTab == 0) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                WeaponMode.entries.forEach { mode ->
+                                    val selected = previewWeapon == mode
+                                    val mBg by animateColorAsState(
+                                        targetValue = if (selected) skinAccent.copy(alpha = 0.22f) else ObsidianElevated,
+                                        animationSpec = tween(140),
+                                        label = "weapon_mode_bg"
+                                    )
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                            .clip(RoundedCornerShape(2.dp))
+                                            .background(mBg)
+                                            .border(
+                                                1.dp,
+                                                if (selected) skinAccent else ObsidianBorder,
+                                                RoundedCornerShape(2.dp)
+                                            )
+                                            .clickable { previewWeapon = mode }
+                                            .testTag("gallery_weapon_${mode.name.lowercase()}")
+                                    ) {
+                                        Text(
+                                            text = mode.label,
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontFamily = MonoFontFamily,
+                                                fontSize = 9.5.sp,
+                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+                                            ),
+                                            color = if (selected) BoneIvory else AshBone,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(ObsidianElevated.copy(alpha = 0.9f))
+                                    .border(1.dp, ObsidianBorder, RoundedCornerShape(2.dp))
+                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "${stringResource(R.string.studio_model_prefix)} ${selectedSlot.previewWeapon.label}",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily, fontSize = 9.sp),
+                                    color = BoneIvory,
+                                    maxLines = 1
+                                )
+                                Text(
+                                    text = "${stringResource(R.string.studio_trail_prefix)} ${activeSlotStyle.trailStyle.label} ${(activeSlotStyle.trailIntensity * 100).roundToInt()}%",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily, fontSize = 9.sp),
+                                    color = skinAccent,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Right / Bottom Details Panel
+                val detailsSection: @Composable (Modifier) -> Unit = { mod ->
+                    if (studioTab == 1) {
+                        WeaponPaletteStudioControls(
+                            slot = selectedSlot,
+                            style = activeSlotStyle,
+                            effectiveColor = slotEffectiveColor,
+                            onSelectPreset = { preset -> onSelectSlotPreset(selectedSlot, preset) },
+                            onRgbChange = { r, g, b -> onUpdateSlotRgb(selectedSlot, r, g, b) },
+                            onTrailStyleChange = { tStyle -> onUpdateSlotTrail(selectedSlot, tStyle, activeSlotStyle.trailIntensity) },
+                            onTrailIntensityChange = { density -> onUpdateSlotTrail(selectedSlot, activeSlotStyle.trailStyle, density) },
+                            onApplyDaggers = { onApplyStyleToDaggers(selectedSlot) },
+                            onApplyAll = { onApplyStyleToAll(selectedSlot) },
+                            onResetSlot = { onResetSlotStyle(selectedSlot) },
+                            modifier = mod
                         )
+                    } else {
+                        val (challengeDesc, progressRatio, progressLabel) = challengeProgressFor(
+                            skin = previewSkin,
+                            settings = settings,
+                            unlocked = isUnlocked
+                        )
+                        val animatedProgress by animateFloatAsState(
+                            targetValue = progressRatio.coerceIn(0f, 1f),
+                            animationSpec = tween(durationMillis = 320),
+                            label = "skin_progress_bar"
+                        )
+                        Column(
+                            modifier = mod
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(ObsidianElevated.copy(alpha = 0.92f))
+                                .border(1.dp, ObsidianBorder, RoundedCornerShape(4.dp))
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(14.dp)
+                                        .clip(CircleShape)
+                                        .background(skinAccent)
+                                        .border(1.dp, BoneIvory.copy(alpha = 0.7f), CircleShape)
+                                )
+                                Text(
+                                    text = previewSkin.displayName,
+                                    style = MaterialTheme.typography.titleMedium.copy(
+                                        fontFamily = MonoFontFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        letterSpacing = 2.sp
+                                    ),
+                                    color = skinAccent,
+                                    modifier = Modifier.testTag("gallery_selected_skin_name")
+                                )
+                            }
+
+                            Text(
+                                text = challengeDesc,
+                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
+                                color = BoneIvory.copy(alpha = 0.92f)
+                            )
+
+                            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = if (isUnlocked) stringResource(R.string.gallery_status_done) else stringResource(R.string.gallery_status_progress),
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                                        color = if (isUnlocked) InfernalGold else AshBone
+                                    )
+                                    Text(
+                                        text = progressLabel,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFamily = MonoFontFamily,
+                                            fontSize = 9.sp
+                                        ),
+                                        color = BoneIvory
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(7.dp)
+                                        .clip(RoundedCornerShape(2.dp))
+                                        .background(AbyssBlack)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth(animatedProgress)
+                                            .fillMaxHeight()
+                                            .background(if (isUnlocked) skinAccent else InfernalEmber)
+                                    )
+                                }
+                            }
+
+                            Spacer(Modifier.height(4.dp))
+
+                            Button(
+                                onClick = { onSelectSkin(previewSkin) },
+                                enabled = isUnlocked && !isEquipped,
+                                shape = RoundedCornerShape(2.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = skinAccent,
+                                    disabledContainerColor = if (isEquipped) InfernalGold.copy(alpha = 0.22f) else ObsidianSurface
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .border(
+                                        1.dp,
+                                        when {
+                                            isEquipped -> InfernalGold
+                                            isUnlocked -> skinAccent
+                                            else -> ObsidianBorder
+                                        },
+                                        RoundedCornerShape(2.dp)
+                                    )
+                                    .testTag("gallery_equip_button")
+                            ) {
+                                when {
+                                    isEquipped -> {
+                                        Icon(
+                                            imageVector = Icons.Filled.Check,
+                                            contentDescription = stringResource(R.string.gallery_equipped),
+                                            tint = InfernalGold,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            text = stringResource(R.string.gallery_equipped),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = InfernalGold
+                                        )
+                                    }
+                                    isUnlocked -> {
+                                        Text(
+                                            text = stringResource(R.string.gallery_equip),
+                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                            color = AbyssBlack
+                                        )
+                                    }
+                                    else -> {
+                                        Icon(
+                                            imageVector = Icons.Filled.Lock,
+                                            contentDescription = stringResource(R.string.gallery_locked),
+                                            tint = AshBone,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            text = previewSkin.requirementLabel,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = AshBone
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (isNarrow) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        viewportSection(Modifier.fillMaxWidth())
+                        detailsSection(Modifier.fillMaxWidth())
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        viewportSection(Modifier.weight(1.16f))
+                        detailsSection(Modifier.weight(1.12f))
+                    }
+                }
+
+                // Bottom Strip: All 5 Skin Selector Chips OR 7 Weapon/Tier Style Slots
+                if (studioTab == 1) {
+                    WeaponSlotSelectorRail(
+                        selectedSlot = selectedSlot,
+                        slotColors = slotColorMap,
+                        customizedSlots = customizedSlots,
+                        onSelectSlot = { selectedSlot = it }
+                    )
+                } else {
+                    val skinRowMod = if (isNarrow) {
+                        Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                    } else {
+                        Modifier.fillMaxWidth()
+                    }
+                    Row(
+                        modifier = skinRowMod,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        WeaponSkin.entries.forEach { skin ->
+                            val unlocked = skin == WeaponSkin.EMBER || skin.name in settings.unlockedSkins
+                            val selected = previewSkin == skin
+                            val equipped = settings.selectedSkinName == skin.name && unlocked
+                            val chipAccent = Color(skin.r, skin.g, skin.b, 1f)
+                            val scale by animateFloatAsState(
+                                targetValue = if (selected) 1.04f else 1.0f,
+                                animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+                                label = "gallery_skin_scale"
+                            )
+                            val chipMod = if (isNarrow) Modifier.width(102.dp) else Modifier.weight(1f)
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center,
+                                modifier = chipMod
+                                    .height(52.dp)
+                                    .graphicsLayer {
+                                        scaleX = scale
+                                        scaleY = scale
+                                    }
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(
+                                        when {
+                                            selected -> chipAccent.copy(alpha = 0.25f)
+                                            unlocked -> ObsidianElevated
+                                            else -> AbyssBlack.copy(alpha = 0.7f)
+                                        }
+                                    )
+                                    .border(
+                                        width = if (selected) 2.dp else 1.dp,
+                                        color = when {
+                                            selected -> chipAccent
+                                            equipped -> InfernalGold
+                                            unlocked -> chipAccent.copy(alpha = 0.48f)
+                                            else -> ObsidianBorder.copy(alpha = 0.55f)
+                                        },
+                                        shape = RoundedCornerShape(3.dp)
+                                    )
+                                    .clickable { previewSkin = skin }
+                                    .padding(horizontal = 4.dp)
+                                    .testTag("gallery_skin_chip_${skin.name.lowercase()}")
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(if (unlocked) chipAccent else AshBone.copy(alpha = 0.35f))
+                                    )
+                                    Text(
+                                        text = skin.displayName,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFamily = MonoFontFamily,
+                                            fontSize = 9.sp,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+                                        ),
+                                        color = if (unlocked) BoneIvory else AshBone.copy(alpha = 0.5f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Text(
+                                    text = when {
+                                        equipped -> stringResource(R.string.gallery_equipped)
+                                        unlocked -> stringResource(R.string.state_unlocked)
+                                        else -> skin.requirementLabel
+                                    },
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 7.5.sp),
+                                    color = when {
+                                        equipped -> InfernalGold
+                                        unlocked -> chipAccent.copy(alpha = 0.85f)
+                                        else -> AshBone.copy(alpha = 0.55f)
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
                     }
                 }
             }
-            }
         }
+    }
+}
+
+@Composable
+private fun GalleryTabButton(
+    label: String,
+    active: Boolean,
+    accent: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val bg by animateColorAsState(
+        targetValue = if (active) accent.copy(alpha = 0.24f) else ObsidianElevated,
+        animationSpec = tween(150),
+        label = "gallery_tab_bg"
+    )
+    val borderCol by animateColorAsState(
+        targetValue = if (active) accent else ObsidianBorder,
+        animationSpec = tween(150),
+        label = "gallery_tab_border"
+    )
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .height(48.dp)
+            .clip(RoundedCornerShape(2.dp))
+            .background(bg)
+            .border(1.dp, borderCol, RoundedCornerShape(2.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontFamily = MonoFontFamily,
+                fontSize = 9.sp,
+                letterSpacing = 1.sp,
+                fontWeight = if (active) FontWeight.Bold else FontWeight.Normal
+            ),
+            color = if (active) BoneIvory else AshBone,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -672,20 +833,21 @@ private data class ChallengeProgress(
     val label: String
 )
 
+@Composable
 private fun challengeProgressFor(
     skin: WeaponSkin,
     settings: GameSettings,
     unlocked: Boolean
 ): ChallengeProgress = when (skin) {
     WeaponSkin.EMBER -> ChallengeProgress(
-        description = "Standard infernal alloy bestowed to every challenger.",
+        description = stringResource(R.string.skin_desc_ember),
         ratio = 1f,
-        label = "DEFAULT"
+        label = stringResource(R.string.skin_label_default)
     )
     WeaponSkin.BLOODMOON -> {
         val sec = settings.bestTimeSeconds.toFloat().coerceAtMost(60f)
         ChallengeProgress(
-            description = "Survive 60 seconds in a single arena run.",
+            description = stringResource(R.string.skin_desc_bloodmoon),
             ratio = if (unlocked) 1f else sec / 60f,
             label = if (unlocked) "60s / 60s" else "${sec.roundToInt()}s / 60s"
         )
@@ -693,18 +855,18 @@ private fun challengeProgressFor(
     WeaponSkin.AMETHYST -> {
         val combo = settings.bestComboRecord.coerceAtMost(10)
         ChallengeProgress(
-            description = "Chain a x10 kill combo before the decay timer ends.",
+            description = stringResource(R.string.skin_desc_amethyst),
             ratio = if (unlocked) 1f else combo / 10f,
             label = if (unlocked) "x10 / x10" else "x$combo / x10"
         )
     }
     WeaponSkin.VERDANT -> ChallengeProgress(
-        description = "Defeat a Lovecraftian Elder Eye Abomination.",
+        description = stringResource(R.string.skin_desc_verdant),
         ratio = if (unlocked) 1f else 0f,
         label = if (unlocked) "1 / 1" else "0 / 1"
     )
     WeaponSkin.SOLARIS -> ChallengeProgress(
-        description = "Shatter every segment of a colossal Gigapede.",
+        description = stringResource(R.string.skin_desc_solaris),
         ratio = if (unlocked) 1f else 0f,
         label = if (unlocked) "1 / 1" else "0 / 1"
     )

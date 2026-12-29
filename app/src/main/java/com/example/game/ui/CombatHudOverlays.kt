@@ -1,10 +1,16 @@
 package com.example.game.ui
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -18,6 +24,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -25,10 +36,12 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Fill
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.game.data.ThreatMarker
@@ -55,11 +68,15 @@ fun VoidEdgeWarningOverlay(
     danger: Float,
     modifier: Modifier = Modifier
 ) {
-    val d = danger.coerceIn(0f, 1f)
+    val d by animateFloatAsState(
+        targetValue = danger.coerceIn(0f, 1f),
+        animationSpec = tween(durationMillis = 120),
+        label = "void_edge_danger"
+    )
     if (d <= 0.02f) return
     Box(modifier = modifier.fillMaxSize()) {
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val edgeColor = BloodGem.copy(alpha = d * 0.42f)
+            val edgeColor = BloodGem.copy(alpha = d * 0.44f)
             drawRect(
                 brush = Brush.radialGradient(
                     colors = listOf(Color.Transparent, edgeColor),
@@ -69,6 +86,11 @@ fun VoidEdgeWarningOverlay(
             )
         }
         if (d > 0.45f) {
+            val warnScale by animateFloatAsState(
+                targetValue = if (d > 0.72f) 1.08f else 1.0f,
+                animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+                label = "void_edge_scale"
+            )
             Text(
                 text = stringResource(R.string.hud_edge),
                 style = MaterialTheme.typography.labelLarge.copy(
@@ -79,10 +101,14 @@ fun VoidEdgeWarningOverlay(
                 color = BloodGem.copy(alpha = (d * 1.15f).coerceIn(0.35f, 1f)),
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = 54.dp)
-                    .background(AbyssBlack.copy(alpha = 0.55f), RoundedCornerShape(2.dp))
-                    .border(1.dp, BloodGem.copy(alpha = 0.7f), RoundedCornerShape(2.dp))
-                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                    .padding(bottom = 52.dp)
+                    .graphicsLayer {
+                        scaleX = warnScale
+                        scaleY = warnScale
+                    }
+                    .background(AbyssBlack.copy(alpha = 0.62f), RoundedCornerShape(2.dp))
+                    .border(1.dp, BloodGem.copy(alpha = 0.78f), RoundedCornerShape(2.dp))
+                    .padding(horizontal = 10.dp, vertical = 2.dp)
                     .testTag("hud_void_edge_warning")
             )
         }
@@ -90,7 +116,7 @@ fun VoidEdgeWarningOverlay(
 }
 
 /**
- * Radial threat chevrons around center crosshair pointing toward off-screen/behind enemies & bolts.
+ * Responsive radial threat chevrons around center crosshair pointing toward off-screen enemies & bolts.
  */
 @Composable
 fun ThreatArcIndicator(
@@ -99,49 +125,54 @@ fun ThreatArcIndicator(
 ) {
     if (threats.isEmpty()) return
     val projectileColor = MaterialTheme.colorScheme.secondary
-    Canvas(
-        modifier = modifier
-            .size(164.dp)
-            .testTag("hud_threat_arcs")
+    BoxWithConstraints(
+        modifier = modifier.fillMaxSize(),
+        contentAlignment = Alignment.Center
     ) {
-        val cx = size.width * 0.5f
-        val cy = size.height * 0.5f
-        val radius = size.minDimension * 0.44f
-        val path = Path()
-        for (t in threats) {
-            // relAngle: 0 = up (-90deg), +PI/2 = right (0deg), PI = down (+90deg), -PI/2 = left (180deg)
-            val screenAngle = t.relAngleRad - (PI.toFloat() * 0.5f)
-            val ux = cos(screenAngle)
-            val uy = sin(screenAngle)
-            val px = -uy
-            val py = ux
+        val diameter = (min(maxWidth, maxHeight) * 0.44f).coerceIn(128.dp, 186.dp)
+        Canvas(
+            modifier = Modifier
+                .size(diameter)
+                .testTag("hud_threat_arcs")
+        ) {
+            val cx = size.width * 0.5f
+            val cy = size.height * 0.5f
+            val radius = size.minDimension * 0.44f
+            val path = Path()
+            for (t in threats) {
+                val screenAngle = t.relAngleRad - (PI.toFloat() * 0.5f)
+                val ux = cos(screenAngle)
+                val uy = sin(screenAngle)
+                val px = -uy
+                val py = ux
 
-            val tipLen = (11f + t.urgency * 6f).dp.toPx() * 0.45f
-            val baseHalf = (6f + t.urgency * 3f).dp.toPx() * 0.45f
-            val tipX = cx + ux * (radius + tipLen)
-            val tipY = cy + uy * (radius + tipLen)
-            val baseX = cx + ux * (radius - tipLen * 0.35f)
-            val baseY = cy + uy * (radius - tipLen * 0.35f)
+                val tipLen = (11f + t.urgency * 6f).dp.toPx() * 0.45f
+                val baseHalf = (6f + t.urgency * 3f).dp.toPx() * 0.45f
+                val tipX = cx + ux * (radius + tipLen)
+                val tipY = cy + uy * (radius + tipLen)
+                val baseX = cx + ux * (radius - tipLen * 0.35f)
+                val baseY = cy + uy * (radius - tipLen * 0.35f)
 
-            val color = when (t.kind) {
-                3 -> HomingViolet       // Abomination (Elder Eye)
-                2 -> InfernalGold       // Centipede / Gigapede
-                1 -> projectileColor    // Incoming projectile
-                else -> BloodGem        // Standard enemy flank
-            }.copy(alpha = (0.35f + t.urgency * 0.65f).coerceIn(0.35f, 1f))
+                val color = when (t.kind) {
+                    3 -> HomingViolet       // Abomination (Pradawne Oko)
+                    2 -> InfernalGold       // Centipede / Gigapede
+                    1 -> projectileColor    // Incoming projectile
+                    else -> BloodGem        // Standard enemy flank
+                }.copy(alpha = (0.35f + t.urgency * 0.65f).coerceIn(0.35f, 1f))
 
-            path.reset()
-            path.moveTo(tipX, tipY)
-            path.lineTo(baseX + px * baseHalf, baseY + py * baseHalf)
-            path.lineTo(baseX - px * baseHalf, baseY - py * baseHalf)
-            path.close()
-            drawPath(path, color = color, style = Fill)
+                path.reset()
+                path.moveTo(tipX, tipY)
+                path.lineTo(baseX + px * baseHalf, baseY + py * baseHalf)
+                path.lineTo(baseX - px * baseHalf, baseY - py * baseHalf)
+                path.close()
+                drawPath(path, color = color, style = Fill)
+            }
         }
     }
 }
 
 /**
- * Compact kill-streak combo badge with live decay bar.
+ * Compact kill-streak combo badge with spring pop-on-kill and smoothly animated decay bar.
  */
 @Composable
 fun ComboHudBadge(
@@ -150,16 +181,45 @@ fun ComboHudBadge(
     modifier: Modifier = Modifier
 ) {
     if (comboCount < 2) return
-    val accent = when {
+    val targetAccent = when {
         comboCount >= 10 -> HomingViolet
         comboCount >= 5 -> InfernalGold
         else -> InfernalEmber
     }
+    val accent by animateColorAsState(
+        targetValue = targetAccent,
+        animationSpec = tween(durationMillis = 180),
+        label = "combo_accent"
+    )
+    var popTarget by remember { mutableFloatStateOf(1f) }
+    LaunchedEffect(comboCount) {
+        popTarget = 1.24f
+        kotlinx.coroutines.delay(75)
+        popTarget = 1.0f
+    }
+    val popScale by animateFloatAsState(
+        targetValue = popTarget,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "combo_pop_scale"
+    )
+    val smoothRatio by animateFloatAsState(
+        targetValue = comboTimerRatio.coerceIn(0f, 1f),
+        animationSpec = tween(durationMillis = 70),
+        label = "combo_timer_fill"
+    )
+
     Column(
         horizontalAlignment = Alignment.End,
         modifier = modifier
-            .background(AbyssBlack.copy(alpha = 0.62f), RoundedCornerShape(2.dp))
-            .border(1.dp, accent.copy(alpha = 0.78f), RoundedCornerShape(2.dp))
+            .graphicsLayer {
+                scaleX = popScale
+                scaleY = popScale
+            }
+            .background(AbyssBlack.copy(alpha = 0.66f), RoundedCornerShape(2.dp))
+            .border(1.dp, accent.copy(alpha = 0.85f), RoundedCornerShape(2.dp))
             .padding(horizontal = 8.dp, vertical = 3.dp)
             .testTag("hud_combo_badge")
     ) {
@@ -189,13 +249,13 @@ fun ComboHudBadge(
         Spacer(Modifier.height(2.dp))
         Box(
             modifier = Modifier
-                .width(58.dp)
+                .width(60.dp)
                 .height(3.dp)
                 .background(ObsidianSurface, RoundedCornerShape(1.dp))
         ) {
             Box(
                 modifier = Modifier
-                    .fillMaxWidth(comboTimerRatio.coerceIn(0f, 1f))
+                    .fillMaxWidth(smoothRatio)
                     .height(3.dp)
                     .background(accent, RoundedCornerShape(1.dp))
             )
@@ -204,7 +264,7 @@ fun ComboHudBadge(
 }
 
 /**
- * Compact speedometer + Dagger Jump readiness indicator at bottom-center.
+ * Compact speedometer + animated Dagger Jump readiness indicator at bottom-center.
  */
 @Composable
 fun SpeedDaggerJumpGauge(
@@ -214,18 +274,38 @@ fun SpeedDaggerJumpGauge(
     djFlash: Float,
     modifier: Modifier = Modifier
 ) {
-    val barColor = when {
+    val targetBarColor = when {
         djFlash > 0.1f -> InfernalGold
         djAimReady -> InfernalGold
-        djCharge >= 0.99f -> BoneIvory.copy(alpha = 0.85f)
+        djCharge >= 0.99f -> BoneIvory.copy(alpha = 0.88f)
         else -> InfernalEmber.copy(alpha = 0.65f)
     }
+    val barColor by animateColorAsState(
+        targetValue = targetBarColor,
+        animationSpec = tween(durationMillis = 120),
+        label = "dj_bar_color"
+    )
+    val smoothCharge by animateFloatAsState(
+        targetValue = djCharge.coerceIn(0f, 1f),
+        animationSpec = tween(durationMillis = 80),
+        label = "dj_charge_fill"
+    )
+    val gaugeScale by animateFloatAsState(
+        targetValue = if (djFlash > 0.1f) 1.09f else 1.0f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+        label = "dj_flash_scale"
+    )
+
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         modifier = modifier
-            .background(AbyssBlack.copy(alpha = 0.56f), RoundedCornerShape(2.dp))
-            .border(1.dp, (if (djAimReady) InfernalGold else ObsidianBorder).copy(alpha = 0.75f), RoundedCornerShape(2.dp))
+            .graphicsLayer {
+                scaleX = gaugeScale
+                scaleY = gaugeScale
+            }
+            .background(AbyssBlack.copy(alpha = 0.58f), RoundedCornerShape(2.dp))
+            .border(1.dp, (if (djAimReady) InfernalGold else ObsidianBorder).copy(alpha = 0.78f), RoundedCornerShape(2.dp))
             .padding(horizontal = 8.dp, vertical = 3.dp)
             .testTag("hud_speed_dj_gauge")
     ) {
@@ -257,7 +337,7 @@ fun SpeedDaggerJumpGauge(
             ) {
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth(djCharge.coerceIn(0f, 1f))
+                        .fillMaxWidth(smoothCharge)
                         .height(5.dp)
                         .background(barColor, RoundedCornerShape(1.dp))
                 )
@@ -276,20 +356,34 @@ fun IncomingAlertBanner(
     modifier: Modifier = Modifier
 ) {
     if (text.isEmpty() || pulse <= 0.05f) return
-    val isBoss = text.contains("GIGAPEDE") || text.contains("ELDER EYE") || text.contains("CENTIPEDE")
-    val accent = if (text.contains("ELDER EYE")) HomingViolet else if (isBoss) InfernalGold else InfernalEmber
+    val isEye = text.contains("OKO", ignoreCase = true)
+    val isBoss = isEye || text.contains("GIGAPED", ignoreCase = true) || text.contains("STONOGA", ignoreCase = true)
+    val accent = when {
+        isEye -> HomingViolet
+        isBoss -> InfernalGold
+        else -> InfernalEmber
+    }
+    val entryScale by animateFloatAsState(
+        targetValue = 0.92f + 0.08f * pulse.coerceIn(0f, 1f),
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+        label = "incoming_alert_scale"
+    )
     Text(
         text = text,
         style = MaterialTheme.typography.labelLarge.copy(
             fontFamily = MonoFontFamily,
             fontSize = 10.sp,
-            letterSpacing = 2.sp,
+            letterSpacing = 1.6.sp,
             fontWeight = FontWeight.Bold
         ),
-        color = accent.copy(alpha = pulse.coerceIn(0.25f, 1f)),
+        color = accent.copy(alpha = pulse.coerceIn(0.28f, 1f)),
         modifier = modifier
-            .background(AbyssBlack.copy(alpha = (0.68f * pulse).coerceIn(0f, 0.72f)), RoundedCornerShape(2.dp))
-            .border(1.dp, accent.copy(alpha = (0.85f * pulse).coerceIn(0f, 0.85f)), RoundedCornerShape(2.dp))
+            .graphicsLayer {
+                scaleX = entryScale
+                scaleY = entryScale
+            }
+            .background(AbyssBlack.copy(alpha = (0.72f * pulse).coerceIn(0f, 0.78f)), RoundedCornerShape(2.dp))
+            .border(1.dp, accent.copy(alpha = (0.9f * pulse).coerceIn(0f, 0.9f)), RoundedCornerShape(2.dp))
             .padding(horizontal = 10.dp, vertical = 2.dp)
             .testTag("hud_incoming_alert")
     )

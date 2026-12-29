@@ -8,14 +8,21 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -24,12 +31,15 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -52,9 +62,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -127,8 +139,8 @@ fun GameScreen(
                     settings = settings,
                     powerTier = hud.powerTier,
                     homingCharges = hud.homingCharges,
-                    activeWeaponName = hud.activeWeaponName,
-                    secondaryWeaponName = hud.secondaryWeaponName,
+                    activeWeaponIndex = hud.activeWeaponIndex,
+                    secondaryWeaponIndex = hud.secondaryWeaponIndex,
                     input = viewModel.input
                 )
             }
@@ -232,11 +244,11 @@ fun GameScreen(
                         )
                     }
                     // Instant Quick-Swap HUD chip (Primary Daggers <-> Secondary Tier Weapon)
-                    val isOnPrimary = hud.activeWeaponName == "DAGGERS"
+                    val isOnPrimary = hud.activeWeaponIndex == 0
                     val swapTargetShort = if (isOnPrimary) {
-                        if (hud.secondaryWeaponName == "SCYTHE") "SCY" else "LNC"
+                        if (hud.secondaryWeaponIndex == 2) "KOS" else "LNC"
                     } else {
-                        "DAG"
+                        "SZT"
                     }
                     val swapAccent = if (isOnPrimary) HomingViolet else InfernalEmber
                     Row(
@@ -338,6 +350,11 @@ fun GameScreen(
                             )
                         }
                         Spacer(Modifier.height(2.dp))
+                        val animatedWormHp by animateFloatAsState(
+                            targetValue = hud.wormHpRatio.coerceIn(0f, 1f),
+                            animationSpec = tween(durationMillis = 120),
+                            label = "worm_hp_fill"
+                        )
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -346,7 +363,7 @@ fun GameScreen(
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .fillMaxWidth(hud.wormHpRatio.coerceIn(0f, 1f))
+                                    .fillMaxWidth(animatedWormHp)
                                     .height(6.dp)
                                     .background(barAccent, RoundedCornerShape(1.dp))
                             )
@@ -374,16 +391,26 @@ fun GameScreen(
 
             // Transient Power-Up / Perk / Weapon banner flash
             if (hud.powerUpBannerPulse > 0.05f && hud.powerUpBanner.isNotEmpty() && hud.perkChoices.isEmpty()) {
+                val bannerScale by animateFloatAsState(
+                    targetValue = 0.92f + 0.14f * hud.powerUpBannerPulse.coerceIn(0f, 1f),
+                    animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+                    label = "hud_banner_scale"
+                )
                 Text(
                     text = hud.powerUpBanner,
                     style = MaterialTheme.typography.titleMedium.copy(
                         fontFamily = MonoFontFamily,
-                        letterSpacing = 3.sp
+                        letterSpacing = 2.4.sp
                     ),
                     color = InfernalGold.copy(alpha = hud.powerUpBannerPulse.coerceIn(0f, 1f)),
+                    textAlign = TextAlign.Center,
                     modifier = Modifier
                         .align(Alignment.Center)
-                        .padding(bottom = 110.dp)
+                        .padding(bottom = 112.dp, start = 16.dp, end = 16.dp)
+                        .graphicsLayer {
+                            scaleX = bannerScale
+                            scaleY = bannerScale
+                        }
                         .testTag("hud_banner")
                 )
             }
@@ -450,70 +477,79 @@ fun GameScreen(
                 )
             }
 
-            // Wave Milestone 1-of-3 Perk Picker Overlay
+            // Wave Milestone 1-of-3 Perk Picker Overlay (responsive Row / Column)
             if (hud.phase == GamePhase.PLAYING && hud.perkChoices.isNotEmpty()) {
                 androidx.compose.runtime.LaunchedEffect(hud.perkChoices) {
                     onReleasePointerCapture()
                 }
-                Box(
+                val selectLabel = stringResource(R.string.perk_select)
+                BoxWithConstraints(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(AbyssBlack.copy(alpha = 0.78f))
+                        .background(AbyssBlack.copy(alpha = 0.80f))
                         .safeDrawingPadding()
-                        .padding(horizontal = 20.dp)
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
                 ) {
+                    val narrowPerks = maxWidth < 520.dp
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.widthIn(max = 660.dp).fillMaxWidth()
+                        modifier = Modifier
+                            .widthIn(max = 680.dp)
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
                     ) {
                         Text(
                             text = stringResource(R.string.perk_choose_title),
-                            style = MaterialTheme.typography.titleLarge.copy(letterSpacing = 3.sp),
+                            style = MaterialTheme.typography.titleLarge.copy(letterSpacing = 2.4.sp),
                             color = InfernalGold,
+                            textAlign = TextAlign.Center,
                             modifier = Modifier.testTag("perk_picker_title")
                         )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            hud.perkChoices.forEachIndexed { idx, title ->
-                                val id = hud.perkChoiceIds.getOrNull(idx).orEmpty()
-                                val desc = hud.perkChoiceDescs.getOrNull(idx).orEmpty()
-                                Column(
-                                    verticalArrangement = Arrangement.SpaceBetween,
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(132.dp)
-                                        .background(ObsidianElevated.copy(alpha = 0.96f), RoundedCornerShape(4.dp))
-                                        .border(1.dp, InfernalEmber.copy(alpha = 0.75f), RoundedCornerShape(4.dp))
-                                        .clickable {
+                        if (narrowPerks) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                hud.perkChoices.forEachIndexed { idx, title ->
+                                    val id = hud.perkChoiceIds.getOrNull(idx).orEmpty()
+                                    val desc = hud.perkChoiceDescs.getOrNull(idx).orEmpty()
+                                    PerkChoiceCard(
+                                        title = title,
+                                        desc = desc,
+                                        selectLabel = selectLabel,
+                                        onClick = {
                                             viewModel.selectPerk(id)
                                             onRequestPointerCapture()
-                                        }
-                                        .padding(12.dp)
-                                        .testTag("perk_card_$idx")
-                                ) {
-                                    Text(
-                                        text = title,
-                                        style = MaterialTheme.typography.titleMedium.copy(
-                                            fontFamily = MonoFontFamily,
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.Bold
-                                        ),
-                                        color = InfernalGold
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 96.dp)
+                                            .testTag("perk_card_$idx")
                                     )
-                                    Text(
-                                        text = desc,
-                                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
-                                        color = BoneIvory.copy(alpha = 0.9f)
-                                    )
-                                    Text(
-                                        text = "SELECT",
-                                        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 2.sp),
-                                        color = InfernalEmber
+                                }
+                            }
+                        } else {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                hud.perkChoices.forEachIndexed { idx, title ->
+                                    val id = hud.perkChoiceIds.getOrNull(idx).orEmpty()
+                                    val desc = hud.perkChoiceDescs.getOrNull(idx).orEmpty()
+                                    PerkChoiceCard(
+                                        title = title,
+                                        desc = desc,
+                                        selectLabel = selectLabel,
+                                        onClick = {
+                                            viewModel.selectPerk(id)
+                                            onRequestPointerCapture()
+                                        },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(136.dp)
+                                            .testTag("perk_card_$idx")
                                     )
                                 }
                             }
@@ -526,10 +562,11 @@ fun GameScreen(
         // Title Overlay floating over live rotating 3D obsidian arena
         AnimatedVisibility(
             visible = hud.phase == GamePhase.TITLE,
-            enter = fadeIn(),
-            exit = fadeOut()
+            enter = fadeIn(tween(240)) + scaleIn(initialScale = 0.94f, animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy)),
+            exit = fadeOut(tween(180)) + scaleOut(targetScale = 1.03f)
         ) {
             Box(
+                contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .fillMaxSize()
                     .background(
@@ -542,12 +579,15 @@ fun GameScreen(
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
-                    modifier = Modifier.align(Alignment.Center)
+                    modifier = Modifier
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
                 ) {
                     Text(
                         text = stringResource(R.string.title_main),
                         style = MaterialTheme.typography.displayLarge,
-                        color = BoneIvory
+                        color = BoneIvory,
+                        textAlign = TextAlign.Center
                     )
                     Text(
                         text = stringResource(R.string.title_sub),
@@ -615,8 +655,8 @@ fun GameScreen(
         // Pause & Settings Overlay
         AnimatedVisibility(
             visible = hud.phase == GamePhase.PAUSED && !showSkinGallery,
-            enter = fadeIn(),
-            exit = fadeOut()
+            enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.96f, animationSpec = tween(180)),
+            exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.97f, animationSpec = tween(140))
         ) {
             PauseSettingsOverlay(
                 settings = settings,
@@ -651,8 +691,8 @@ fun GameScreen(
         // Dedicated 3D Rotating Weapon Skin Challenge Gallery
         AnimatedVisibility(
             visible = hud.phase == GamePhase.PAUSED && showSkinGallery,
-            enter = fadeIn(),
-            exit = fadeOut()
+            enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.96f, animationSpec = tween(180)),
+            exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.97f, animationSpec = tween(140))
         ) {
             WeaponSkinGalleryOverlay(
                 settings = settings,
@@ -670,23 +710,24 @@ fun GameScreen(
         // Instant Death Overlay
         AnimatedVisibility(
             visible = hud.phase == GamePhase.DEAD,
-            enter = fadeIn(),
-            exit = fadeOut()
+            enter = fadeIn(tween(220)) + scaleIn(initialScale = 0.94f, animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy)),
+            exit = fadeOut(tween(160))
         ) {
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(AbyssBlack.copy(alpha = 0.62f))
+                    .background(AbyssBlack.copy(alpha = 0.66f))
                     .safeDrawingPadding()
             ) {
                 val db = hud.deathBreakdown
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
-                        .widthIn(max = 520.dp)
+                        .widthIn(max = 540.dp)
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
                 ) {
                     Text(
                         text = hud.deathReason.label.ifEmpty { stringResource(R.string.hud_slain) },
@@ -764,18 +805,29 @@ fun GameScreen(
                     }
 
                     // Per-enemy kill breakdown (compact flow chips)
+                    val s1 = stringResource(R.string.death_enemy_skull1)
+                    val s2 = stringResource(R.string.death_enemy_skull2)
+                    val sq = stringResource(R.string.death_enemy_squid)
+                    val cp = stringResource(R.string.death_enemy_centipede)
+                    val gp = stringResource(R.string.death_enemy_gigapede)
+                    val sp = stringResource(R.string.death_enemy_spider)
+                    val eg = stringResource(R.string.death_enemy_egg)
+                    val cl = stringResource(R.string.death_enemy_cultist)
+                    val ab = stringResource(R.string.death_enemy_abomination)
+                    val td = stringResource(R.string.death_enemy_tendril)
+                    val mc = stringResource(R.string.death_max_combo)
                     val breakdownItems = buildList {
-                        if (db.skull1Kills > 0) add("SKULL I" to db.skull1Kills)
-                        if (db.skull2Kills > 0) add("SKULL II" to db.skull2Kills)
-                        if (db.squidKills > 0) add("SQUID" to db.squidKills)
-                        if (db.centipedeKills > 0) add("CENTIPEDE" to db.centipedeKills)
-                        if (db.gigapedeKills > 0) add("GIGAPEDE" to db.gigapedeKills)
-                        if (db.spiderKills > 0) add("SPIDER" to db.spiderKills)
-                        if (db.eggKills > 0) add("EGG" to db.eggKills)
-                        if (db.cultistKills > 0) add("ACOLYTE" to db.cultistKills)
-                        if (db.abominationKills > 0) add("ELDER EYE" to db.abominationKills)
-                        if (db.tendrilKills > 0) add("TENDRIL" to db.tendrilKills)
-                        if (db.bestCombo > 1) add("MAX COMBO" to db.bestCombo)
+                        if (db.skull1Kills > 0) add(s1 to db.skull1Kills)
+                        if (db.skull2Kills > 0) add(s2 to db.skull2Kills)
+                        if (db.squidKills > 0) add(sq to db.squidKills)
+                        if (db.centipedeKills > 0) add(cp to db.centipedeKills)
+                        if (db.gigapedeKills > 0) add(gp to db.gigapedeKills)
+                        if (db.spiderKills > 0) add(sp to db.spiderKills)
+                        if (db.eggKills > 0) add(eg to db.eggKills)
+                        if (db.cultistKills > 0) add(cl to db.cultistKills)
+                        if (db.abominationKills > 0) add(ab to db.abominationKills)
+                        if (db.tendrilKills > 0) add(td to db.tendrilKills)
+                        if (db.bestCombo > 1) add(mc to db.bestCombo)
                     }
                     if (breakdownItems.isNotEmpty()) {
                         Spacer(Modifier.height(8.dp))
@@ -837,6 +889,47 @@ fun GameScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun PerkChoiceCard(
+    title: String,
+    desc: String,
+    selectLabel: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        verticalArrangement = Arrangement.SpaceBetween,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = modifier
+            .background(ObsidianElevated.copy(alpha = 0.96f), RoundedCornerShape(4.dp))
+            .border(1.dp, InfernalEmber.copy(alpha = 0.78f), RoundedCornerShape(4.dp))
+            .clickable(onClick = onClick)
+            .padding(12.dp)
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium.copy(
+                fontFamily = MonoFontFamily,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Bold
+            ),
+            color = InfernalGold,
+            textAlign = TextAlign.Center
+        )
+        Text(
+            text = desc,
+            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+            color = BoneIvory.copy(alpha = 0.92f),
+            textAlign = TextAlign.Center
+        )
+        Text(
+            text = selectLabel,
+            style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 2.sp, fontWeight = FontWeight.Bold),
+            color = InfernalEmber
+        )
     }
 }
 
@@ -985,7 +1078,7 @@ private fun TopRunsStrip(
                     color = if (isCurrent) InfernalGold else BoneIvory
                 )
                 Text(
-                    text = "W${run.wave} · ${run.kills}K",
+                    text = "F${run.wave} · ${run.kills}Z",
                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily, fontSize = 9.sp),
                     color = AshBone
                 )

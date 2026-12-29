@@ -103,10 +103,10 @@ class SpawnDirector {
             val delta = ev.timeSec - elapsedSec
             if (delta in 0f..lookaheadSec) {
                 return when (ev.kind) {
-                    EnemyKind.GIGAPEDE -> "INCOMING: GIGAPEDE"
-                    EnemyKind.CENTIPEDE -> "INCOMING: CENTIPEDE"
-                    EnemyKind.ABOMINATION -> "INCOMING: ELDER EYE"
-                    EnemyKind.SKULL2 -> if (ev.count >= 4) "INCOMING: HUNTER SWARM" else ""
+                    EnemyKind.GIGAPEDE -> "NADCHODZI: GIGAPED"
+                    EnemyKind.CENTIPEDE -> "NADCHODZI: STONOGA"
+                    EnemyKind.ABOMINATION -> "NADCHODZI: PRADAWNE OKO"
+                    EnemyKind.SKULL2 -> if (ev.count >= 4) "NADCHODZI: RÓJ ŁOWCÓW" else ""
                     else -> ""
                 }
             }
@@ -114,10 +114,10 @@ class SpawnDirector {
             val delta = nextEndlessTime - elapsedSec
             if (delta in 0f..lookaheadSec) {
                 return when (endlessCycle % 4) {
-                    0 -> "INCOMING: ELDER EYE"
-                    2 -> if (endlessCycle >= 4) "INCOMING: GIGAPEDE" else "INCOMING: CENTIPEDE"
-                    3 -> "INCOMING: VOID HORDE"
-                    else -> "INCOMING: WAVE ${7 + endlessCycle}"
+                    0 -> "NADCHODZI: PRADAWNE OKO"
+                    2 -> if (endlessCycle >= 4) "NADCHODZI: GIGAPED" else "NADCHODZI: STONOGA"
+                    3 -> "NADCHODZI: HORDA OTCHŁANI"
+                    else -> "NADCHODZI: FALA ${7 + endlessCycle}"
                 }
             }
         }

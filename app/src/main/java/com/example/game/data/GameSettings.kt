@@ -23,15 +23,15 @@ private val Context.infernalDataStore by preferencesDataStore(name = "infernal_w
 
 enum class TouchLayoutPreset(val label: String) {
     STANDARD("STD"),
-    LEFT_HANDED("LEFT"),
-    COMPACT("SM"),
-    WIDE("WIDE")
+    LEFT_HANDED("LEWA"),
+    COMPACT("MAŁY"),
+    WIDE("SZER.")
 }
 
 enum class TouchVisibilityMode(val label: String) {
     AUTO("AUTO"),
-    ALWAYS("ON"),
-    HIDDEN("OFF")
+    ALWAYS("WŁ."),
+    HIDDEN("WYŁ.")
 }
 
 enum class GamePhase {
@@ -43,8 +43,8 @@ enum class GamePhase {
 
 enum class DeathReason(val label: String) {
     NONE(""),
-    ENEMY("SLAIN"),
-    VOID("VOID")
+    ENEMY("POLEGŁEŚ"),
+    VOID("OTCHŁAŃ")
 }
 
 data class ThreatMarker(
@@ -74,11 +74,11 @@ data class DeathBreakdown(
 )
 
 enum class MedalTier(val label: String, val thresholdSeconds: Double) {
-    NONE("NO MEDAL", 0.0),
-    BRONZE("BRONZE", 30.0),
-    SILVER("SILVER", 60.0),
-    GOLD("GOLD", 120.0),
-    INFERNAL("INFERNAL", 180.0);
+    NONE("BRAK", 0.0),
+    BRONZE("BRĄZ", 30.0),
+    SILVER("SREBRO", 60.0),
+    GOLD("ZŁOTO", 120.0),
+    INFERNAL("PIEKIELNY", 180.0);
 
     companion object {
         fun fromSeconds(seconds: Double): MedalTier = when {
@@ -144,9 +144,10 @@ data class HudSnapshot(
     val homingCharges: Int = 0,
     val waveNumber: Int = 1,
     val totalKills: Int = 0,
-    val activeWeaponName: String = "DAGGERS",
+    val activeWeaponName: String = "SZTYLETY",
     val activeWeaponIndex: Int = 0,
-    val secondaryWeaponName: String = "LANCE",
+    val secondaryWeaponName: String = "LANCA",
+    val secondaryWeaponIndex: Int = 1,
     val wardCharges: Int = 0,
     val overdriveRemaining: Float = 0f,
     val timeRiftRemaining: Float = 0f,

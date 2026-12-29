@@ -56,49 +56,49 @@ enum class WeaponSkin(
     val g: Float,
     val b: Float
 ) {
-    EMBER("EMBER", "DEFAULT", 1.00f, 0.42f, 0.10f),
-    BLOODMOON("CRIMSON", "60s RUN", 1.00f, 0.12f, 0.22f),
-    AMETHYST("AMETHYST", "COMBO x10", 0.78f, 0.24f, 1.00f),
-    VERDANT("ABYSSAL", "ELDER EYE", 0.18f, 1.00f, 0.56f),
-    SOLARIS("SOLARIS", "GIGAPEDE", 1.00f, 0.90f, 0.42f)
+    EMBER("ŻAR", "DOMYŚLNA", 1.00f, 0.42f, 0.10f),
+    BLOODMOON("KARMAZYN", "60s BIEG", 1.00f, 0.12f, 0.22f),
+    AMETHYST("AMETYST", "COMBO x10", 0.78f, 0.24f, 1.00f),
+    VERDANT("OTCHŁAŃ", "PRAD. OKO", 0.18f, 1.00f, 0.56f),
+    SOLARIS("SOLARIS", "GIGAPED", 1.00f, 0.90f, 0.42f)
 }
 
 enum class WeaponMode(val label: String) {
-    DAGGERS("DAGGERS"),
-    VOID_LANCE("LANCE"),
-    REAPER_SCYTHE("SCYTHE")
+    DAGGERS("SZTYLETY"),
+    VOID_LANCE("LANCA"),
+    REAPER_SCYTHE("KOSA")
 }
 
 enum class PerkType(val title: String, val desc: String) {
-    BLOOD_MAGNET("BLOOD MAGNET", "+55% gem pull radius & faster snap"),
-    STRAFE_PHANTOM("STRAFE PHANTOM", "+22% move speed & stronger jumps"),
-    PIERCING_SIGIL("PIERCING SIGIL", "+35% weapon damage & sharper strikes"),
-    ELDRITCH_CAPACITOR("CAPACITOR", "Homing kills refund charges"),
-    QUICKFIRE_SIGIL("QUICKFIRE", "+30% faster fire rate on all weapons"),
-    ABYSSAL_WARD("ABYSSAL WARD", "Gain +1 spectral shield charge")
+    BLOOD_MAGNET("MAGNES KRWI", "+55% zasięgu przyciągania klejnotów"),
+    STRAFE_PHANTOM("WIDMO RUCHU", "+22% szybkości i wyższe skoki"),
+    PIERCING_SIGIL("PIECZĘĆ PRZEBICIA", "+35% obrażeń i ostrzejsze ciosy"),
+    ELDRITCH_CAPACITOR("KONDENSATOR", "Zabójstwa samonaprow. zwracają ładunki"),
+    QUICKFIRE_SIGIL("SZYBKOSTRZAŁ", "+30% szybkostrzelności każdej broni"),
+    ABYSSAL_WARD("TARCZA OTCHŁANI", "+1 ładunek widmowej ochrony")
 }
 
 enum class PowerUpType(val label: String) {
-    OVERDRIVE("OVERDRIVE"),
-    TIME_RIFT("TIME RIFT"),
-    VOID_NOVA("VOID NOVA"),
-    WARD_ORB("WARD +1")
+    OVERDRIVE("SZARŻA"),
+    TIME_RIFT("SZCZELINA"),
+    VOID_NOVA("NOWA OTCHŁANI"),
+    WARD_ORB("TARCZA +1")
 }
 
 enum class DeathCause(val displayName: String) {
     NONE(""),
-    VOID("FELL INTO VOID"),
-    SQUID("SQUID SPAWNER"),
-    SKULL1("SKULL I SWARM"),
-    SKULL2("SKULL II HUNTER"),
-    CENTIPEDE("CENTIPEDE"),
-    GIGAPEDE("GIGAPEDE"),
-    SPIDER("SPIDER THIEF"),
-    SPIDER_MINI("HATCHLING SPIDER"),
-    CULTIST("ELDRITCH ACOLYTE"),
-    ABOMINATION("ELDER EYE ABOMINATION"),
-    TENDRIL("VOID TENDRIL"),
-    ELDRITCH_BOLT("ELDRITCH BOLT")
+    VOID("UPADEK W OTCHŁAŃ"),
+    SQUID("OŚMIORNICA"),
+    SKULL1("RÓJ CZASZEK I"),
+    SKULL2("ŁOWCA CZASZEK II"),
+    CENTIPEDE("STONOGA"),
+    GIGAPEDE("GIGAPED"),
+    SPIDER("PAJĄK ZŁODZIEJ"),
+    SPIDER_MINI("MAŁY PAJĄK"),
+    CULTIST("AKOLITA OTCHŁANI"),
+    ABOMINATION("PRADAWNE OKO"),
+    TENDRIL("MACKA OTCHŁANI"),
+    ELDRITCH_BOLT("MROCZNY POCISK")
 }
 
 class AmbientEmberEntity {

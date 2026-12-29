@@ -167,7 +167,7 @@ class WeaponPreviewRenderer : GLSurfaceView.Renderer {
             activeR * 0.95f * pulse, activeG * 0.95f * pulse, activeB * 0.95f * pulse
         )
 
-        // 3. Outer spinning energy halo behind the weapon (scales with dagger tier!)
+        // 3. Outer spinning energy halo + counter-rotating inner rune ring (scales with tier!)
         val tierScale = 2.65f + (previewTier - 1).coerceIn(0, 3) * 0.30f
         Matrix.setIdentityM(modelMatrix, 0)
         Matrix.translateM(modelMatrix, 0, 0f, 0.08f, -0.25f)
@@ -178,6 +178,19 @@ class WeaponPreviewRenderer : GLSurfaceView.Renderer {
             a.haloRingMesh,
             0.15f, 0.1f, 0.15f,
             activeR * 0.72f * pulse, activeG * 0.72f * pulse, activeB * 0.72f * pulse
+        )
+
+        Matrix.setIdentityM(modelMatrix, 0)
+        Matrix.translateM(modelMatrix, 0, 0f, 0.08f, -0.34f)
+        Matrix.rotateM(modelMatrix, 0, -spinTime * (52f + previewTier * 12f), 0f, 0f, 1f)
+        Matrix.rotateM(modelMatrix, 0, cos(spinTime * 1.1f) * 20f, 0f, 1f, 0f)
+        Matrix.scaleM(modelMatrix, 0, tierScale * 0.68f, tierScale * 0.68f, 1.0f)
+        drawMesh(
+            a.haloRingMesh,
+            0.10f, 0.08f, 0.10f,
+            (activeR * 0.6f + 0.35f) * 0.45f * pulse,
+            (activeG * 0.6f + 0.35f) * 0.45f * pulse,
+            (activeB * 0.6f + 0.35f) * 0.45f * pulse
         )
 
         // 4. Floating Weapon Model (auto-rotating + interactive drag)

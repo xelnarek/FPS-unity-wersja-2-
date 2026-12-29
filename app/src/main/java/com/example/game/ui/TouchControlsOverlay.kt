@@ -1,9 +1,21 @@
 package com.example.game.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -30,66 +42,79 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.changedToDown
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.game.data.GameSettings
 import com.example.game.data.TouchLayoutPreset
 import com.example.game.engine.InputController
+import com.example.ui.theme.AbyssBlack
 import com.example.ui.theme.BoneIvory
 import com.example.ui.theme.HomingViolet
 import com.example.ui.theme.InfernalEmber
 import com.example.ui.theme.InfernalGold
+import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.ObsidianSurface
 import kotlin.math.hypot
-import kotlin.math.roundToInt
 
 /**
- * Multi-touch landscape controls with strict pointerId isolation:
- * - Left drag area: movement joystick
- * - Right drag area: relative camera look
- * - Independent buttons: FIRE (tap = Shotgun, hold = Spray), HOME, JUMP, R
+ * Multi-touch responsive controls with strict pointerId isolation, spring press feedback,
+ * smooth joystick fade-out, separated Cycle & Quick-Swap buttons, and active AUTO-FIRE badge.
  */
 @Composable
 fun TouchControlsOverlay(
     settings: GameSettings,
     powerTier: Int,
     homingCharges: Int,
-    activeWeaponName: String,
-    secondaryWeaponName: String,
+    activeWeaponIndex: Int,
+    secondaryWeaponIndex: Int,
     input: InputController,
     modifier: Modifier = Modifier
 ) {
-    val scale = settings.touchScale
-    val opacity = settings.touchOpacity
     val isLefty = settings.touchPreset == TouchLayoutPreset.LEFT_HANDED
+    val opacity = settings.touchOpacity
     val presetPad = when (settings.touchPreset) {
-        TouchLayoutPreset.COMPACT -> 12.dp
-        TouchLayoutPreset.WIDE -> 30.dp
-        else -> 20.dp
+        TouchLayoutPreset.COMPACT -> 10.dp
+        TouchLayoutPreset.WIDE -> 26.dp
+        else -> 16.dp
     }
-    val fireSize = (84f * scale).dp.coerceAtLeast(62.dp)
-    val subSize = (58f * scale).dp.coerceAtLeast(48.dp)
 
     var joyOrigin by remember { mutableStateOf<Offset?>(null) }
+    var lastJoyOrigin by remember { mutableStateOf<Offset?>(null) }
     var joyKnob by remember { mutableStateOf(Offset.Zero) }
     var firePressed by remember { mutableStateOf(false) }
     var homingPressed by remember { mutableStateOf(false) }
     var jumpPressed by remember { mutableStateOf(false) }
 
-    Box(
+    val joyAlpha by animateFloatAsState(
+        targetValue = if (joyOrigin != null) opacity else 0f,
+        animationSpec = tween(durationMillis = if (joyOrigin != null) 70 else 200),
+        label = "joystick_alpha"
+    )
+
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .safeDrawingPadding()
     ) {
+        val compactScreen = min(maxWidth, maxHeight) < 390.dp || maxWidth < 520.dp
+        val effectiveScale = if (compactScreen) settings.touchScale.coerceAtMost(1.12f) else settings.touchScale
+        val fireSize = (82f * effectiveScale).dp.coerceIn(60.dp, 108.dp)
+        val subSize = (56f * effectiveScale).dp.coerceIn(48.dp, 74.dp)
+        val chipSize = 48.dp
+        val gap = if (compactScreen) 10.dp else 14.dp
+
         // Movement Drag Zone (left half normally, right half for Left-Handed preset)
         Box(
             modifier = Modifier
@@ -106,6 +131,7 @@ fun TouchControlsOverlay(
                                 if (activeId == null && change.changedToDown()) {
                                     activeId = change.id
                                     joyOrigin = change.position
+                                    lastJoyOrigin = change.position
                                     joyKnob = Offset.Zero
                                     change.consume()
                                 } else if (change.id == activeId) {
@@ -132,23 +158,23 @@ fun TouchControlsOverlay(
                     }
                 }
         ) {
-            val origin = joyOrigin
-            if (origin != null) {
+            val drawOrigin = joyOrigin ?: lastJoyOrigin
+            if (drawOrigin != null && joyAlpha > 0.01f) {
                 Canvas(
                     modifier = Modifier
                         .fillMaxSize()
-                        .alpha(opacity)
+                        .alpha(joyAlpha)
                 ) {
                     drawCircle(
-                        color = InfernalEmber.copy(alpha = 0.35f),
-                        radius = 54.dp.toPx() * scale,
-                        center = origin,
+                        color = InfernalEmber.copy(alpha = 0.36f),
+                        radius = 52.dp.toPx() * effectiveScale,
+                        center = drawOrigin,
                         style = Stroke(width = 2.dp.toPx())
                     )
                     drawCircle(
-                        color = BoneIvory.copy(alpha = 0.6f),
-                        radius = 20.dp.toPx() * scale,
-                        center = Offset(origin.x + joyKnob.x, origin.y + joyKnob.y)
+                        color = BoneIvory.copy(alpha = 0.62f),
+                        radius = 19.dp.toPx() * effectiveScale,
+                        center = Offset(drawOrigin.x + joyKnob.x, drawOrigin.y + joyKnob.y)
                     )
                 }
             }
@@ -188,14 +214,14 @@ fun TouchControlsOverlay(
                 }
         )
 
-        // Action Buttons cluster
+        // Action Buttons cluster with clamped non-overlapping spacing
         val clusterAlign = if (isLefty) Alignment.BottomStart else Alignment.BottomEnd
         val sign = if (isLefty) 1 else -1
 
         Box(
             modifier = Modifier
                 .align(clusterAlign)
-                .padding(horizontal = presetPad, vertical = 18.dp)
+                .padding(horizontal = presetPad, vertical = if (compactScreen) 12.dp else 18.dp)
                 .alpha(opacity)
         ) {
             // Primary FIRE button (tap = Shotgun burst, hold = Spray)
@@ -213,6 +239,37 @@ fun TouchControlsOverlay(
                     .testTag("touch_fire_button")
             )
 
+            // Active AUTO-FIRE badge anchored cleanly at the top-inner rim of FIRE button
+            AnimatedVisibility(
+                visible = settings.autoFireTouch,
+                enter = fadeIn(tween(150)) + scaleIn(spring(dampingRatio = Spring.DampingRatioMediumBouncy)),
+                exit = fadeOut(tween(120)) + scaleOut(),
+                modifier = Modifier
+                    .align(clusterAlign)
+                    .offset {
+                        IntOffset(
+                            x = (sign * (fireSize * 0.62f).roundToPx()),
+                            y = (-(fireSize - 10.dp).roundToPx())
+                        )
+                    }
+            ) {
+                Text(
+                    text = stringResource(R.string.btn_auto),
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = MonoFontFamily,
+                        fontSize = 8.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.8.sp
+                    ),
+                    color = AbyssBlack,
+                    modifier = Modifier
+                        .background(InfernalGold, RoundedCornerShape(3.dp))
+                        .border(1.dp, AbyssBlack.copy(alpha = 0.7f), RoundedCornerShape(3.dp))
+                        .padding(horizontal = 5.dp, vertical = 1.dp)
+                        .testTag("touch_autofire_badge")
+                )
+            }
+
             // JUMP button
             TouchHoldButton(
                 label = stringResource(R.string.btn_jump),
@@ -227,7 +284,7 @@ fun TouchControlsOverlay(
                     .align(clusterAlign)
                     .offset {
                         IntOffset(
-                            x = (sign * (fireSize + 14.dp).roundToPx()),
+                            x = (sign * (fireSize + gap).roundToPx()),
                             y = (-4.dp).roundToPx()
                         )
                     }
@@ -249,39 +306,40 @@ fun TouchControlsOverlay(
                     .align(clusterAlign)
                     .offset {
                         IntOffset(
-                            x = (sign * 8.dp.roundToPx()),
-                            y = (-(fireSize + 12.dp).roundToPx())
+                            x = (sign * 6.dp.roundToPx()),
+                            y = (-(fireSize + gap).roundToPx())
                         )
                     }
                     .testTag("touch_homing_button")
             )
 
-            // Weapon Cycle chip (cycles DAGGERS / LANCE / SCYTHE)
+            // Weapon Cycle chip (cycles SZTYLETY / LANCA / KOSA)
+            val cycleLabel = when (activeWeaponIndex) {
+                1 -> "LNC"
+                2 -> "KOS"
+                else -> "SZT"
+            }
             TouchTapChip(
-                label = when (activeWeaponName) {
-                    "LANCE" -> "LNC"
-                    "SCYTHE" -> "SCY"
-                    else -> "DAG"
-                },
+                label = cycleLabel,
                 accent = InfernalGold,
                 onTap = { input.triggerCycleWeapon() },
                 modifier = Modifier
                     .align(clusterAlign)
                     .offset {
                         IntOffset(
-                            x = (sign * (fireSize + 16.dp).roundToPx()),
-                            y = (-(subSize + 18.dp).roundToPx())
+                            x = (sign * (fireSize + gap + 2.dp).roundToPx()),
+                            y = (-(subSize + gap + 4.dp).roundToPx())
                         )
                     }
                     .testTag("touch_weapon_button")
             )
 
-            // Instant Quick-Swap button (toggle Primary Daggers <-> Secondary Tier Weapon)
-            val isOnPrimary = activeWeaponName == "DAGGERS"
+            // Instant Quick-Swap button (clearly separated above/beside Cycle chip)
+            val isOnPrimary = activeWeaponIndex == 0
             val swapTargetShort = if (isOnPrimary) {
-                if (secondaryWeaponName == "SCYTHE") "SCY" else "LNC"
+                if (secondaryWeaponIndex == 2) "KOS" else "LNC"
             } else {
-                "DAG"
+                "SZT"
             }
             val swapAccent = if (isOnPrimary) HomingViolet else InfernalEmber
             TouchQuickSwapChip(
@@ -292,8 +350,8 @@ fun TouchControlsOverlay(
                     .align(clusterAlign)
                     .offset {
                         IntOffset(
-                            x = (sign * (fireSize + 16.dp).roundToPx()),
-                            y = (-(subSize + 74.dp).roundToPx())
+                            x = (sign * (fireSize + gap + 2.dp).roundToPx()),
+                            y = (-(subSize + chipSize + gap * 2).roundToPx())
                         )
                     }
                     .testTag("touch_quick_swap_button")
@@ -308,7 +366,7 @@ fun TouchControlsOverlay(
             modifier = Modifier
                 .align(if (isLefty) Alignment.TopEnd else Alignment.TopStart)
                 .padding(top = 6.dp, start = 10.dp, end = 10.dp)
-                .alpha(opacity * 0.9f)
+                .alpha(opacity * 0.92f)
                 .testTag("touch_restart_button")
         )
     }
@@ -323,18 +381,27 @@ private fun TouchHoldButton(
     onStateChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.90f else 1.0f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessHigh),
+        label = "touch_hold_scale"
+    )
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .size(size)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .clip(CircleShape)
             .background(
-                if (pressed) accent.copy(alpha = 0.38f)
-                else ObsidianSurface.copy(alpha = 0.56f)
+                if (pressed) accent.copy(alpha = 0.42f)
+                else ObsidianSurface.copy(alpha = 0.58f)
             )
             .border(
                 width = if (pressed) 2.dp else 1.dp,
-                color = accent.copy(alpha = if (pressed) 0.95f else 0.7f),
+                color = accent.copy(alpha = if (pressed) 0.98f else 0.72f),
                 shape = CircleShape
             )
             .pointerInput(Unit) {
@@ -362,7 +429,8 @@ private fun TouchHoldButton(
         Text(
             text = label,
             style = MaterialTheme.typography.labelLarge.copy(fontSize = 11.sp),
-            color = BoneIvory
+            color = BoneIvory,
+            maxLines = 1
         )
     }
 }
@@ -374,21 +442,34 @@ private fun TouchTapChip(
     onTap: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var pressed by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.88f else 1.0f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessHigh),
+        label = "touch_chip_scale"
+    )
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .size(48.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .clip(RoundedCornerShape(4.dp))
-            .background(ObsidianSurface.copy(alpha = 0.55f))
-            .border(1.dp, accent.copy(alpha = 0.65f), RoundedCornerShape(4.dp))
+            .background(if (pressed) accent.copy(alpha = 0.25f) else ObsidianSurface.copy(alpha = 0.58f))
+            .border(1.dp, accent.copy(alpha = if (pressed) 0.95f else 0.68f), RoundedCornerShape(4.dp))
             .pointerInput(Unit) {
                 awaitPointerEventScope {
                     while (true) {
                         val event = awaitPointerEvent()
                         for (change in event.changes) {
                             if (change.changedToDown()) {
+                                pressed = true
                                 onTap()
                                 change.consume()
+                            } else if (change.changedToUpIgnoreConsumed() || !change.pressed) {
+                                pressed = false
                             }
                         }
                     }
@@ -397,8 +478,9 @@ private fun TouchTapChip(
     ) {
         Text(
             text = label,
-            style = MaterialTheme.typography.labelLarge,
-            color = accent
+            style = MaterialTheme.typography.labelLarge.copy(fontSize = 11.sp),
+            color = accent,
+            maxLines = 1
         )
     }
 }
@@ -410,30 +492,43 @@ private fun TouchQuickSwapChip(
     onTap: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var pressed by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.88f else 1.0f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessHigh),
+        label = "touch_swap_scale"
+    )
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .size(48.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .clip(RoundedCornerShape(4.dp))
-            .background(ObsidianSurface.copy(alpha = 0.65f))
-            .border(1.dp, accent.copy(alpha = 0.85f), RoundedCornerShape(4.dp))
+            .background(if (pressed) accent.copy(alpha = 0.28f) else ObsidianSurface.copy(alpha = 0.68f))
+            .border(1.dp, accent.copy(alpha = if (pressed) 1f else 0.85f), RoundedCornerShape(4.dp))
             .pointerInput(Unit) {
                 awaitPointerEventScope {
                     while (true) {
                         val event = awaitPointerEvent()
                         for (change in event.changes) {
                             if (change.changedToDown()) {
+                                pressed = true
                                 onTap()
                                 change.consume()
+                            } else if (change.changedToUpIgnoreConsumed() || !change.pressed) {
+                                pressed = false
                             }
                         }
                     }
                 }
             }
     ) {
-        androidx.compose.foundation.layout.Column(
+        Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center
+            verticalArrangement = Arrangement.Center
         ) {
             Icon(
                 imageVector = Icons.Filled.SwapHoriz,
@@ -443,8 +538,9 @@ private fun TouchQuickSwapChip(
             )
             Text(
                 text = targetLabel,
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp),
-                color = BoneIvory
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp, fontWeight = FontWeight.Bold),
+                color = BoneIvory,
+                maxLines = 1
             )
         }
     }
