@@ -190,9 +190,11 @@ fun WeaponSkinGalleryOverlay(
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
+        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            glView?.onResume()
+        }
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
-            glView?.queueEvent { renderer.release() }
             glView?.onPause()
         }
     }

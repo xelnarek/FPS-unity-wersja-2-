@@ -79,23 +79,35 @@ class WeaponPreviewRenderer : GLSurfaceView.Renderer {
         autoOrbitPausedUntilMs = 0L
     }
 
-    override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
-        release()
+    private fun initGl(forceRecreate: Boolean = false) {
+        if (forceRecreate) {
+            release()
+        }
         GLES30.glEnable(GLES30.GL_DEPTH_TEST)
         GLES30.glEnable(GLES30.GL_CULL_FACE)
         GLES30.glClearColor(0.03f, 0.024f, 0.035f, 1.0f)
 
-        program = createProgram(PREVIEW_VERT, PREVIEW_FRAG)
-        uMvp = GLES30.glGetUniformLocation(program, "uMvp")
-        uModel = GLES30.glGetUniformLocation(program, "uModel")
-        uBaseColor = GLES30.glGetUniformLocation(program, "uBaseColor")
-        uEmissive = GLES30.glGetUniformLocation(program, "uEmissive")
-        uSkinTint = GLES30.glGetUniformLocation(program, "uSkinTint")
-        uTex = GLES30.glGetUniformLocation(program, "uTex")
-        uLockDim = GLES30.glGetUniformLocation(program, "uLockDim")
+        if (program == 0) {
+            program = createProgram(PREVIEW_VERT, PREVIEW_FRAG)
+            uMvp = GLES30.glGetUniformLocation(program, "uMvp")
+            uModel = GLES30.glGetUniformLocation(program, "uModel")
+            uBaseColor = GLES30.glGetUniformLocation(program, "uBaseColor")
+            uEmissive = GLES30.glGetUniformLocation(program, "uEmissive")
+            uSkinTint = GLES30.glGetUniformLocation(program, "uSkinTint")
+            uTex = GLES30.glGetUniformLocation(program, "uTex")
+            uLockDim = GLES30.glGetUniformLocation(program, "uLockDim")
+        }
 
-        assets = ProceduralAssets()
-        lastTimeNs = System.nanoTime()
+        if (assets == null) {
+            assets = ProceduralAssets()
+        }
+        if (lastTimeNs == 0L) {
+            lastTimeNs = System.nanoTime()
+        }
+    }
+
+    override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
+        initGl(forceRecreate = true)
     }
 
     override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
@@ -107,9 +119,12 @@ class WeaponPreviewRenderer : GLSurfaceView.Renderer {
     }
 
     override fun onDrawFrame(gl: GL10?) {
+        if (assets == null || program == 0) {
+            initGl(forceRecreate = false)
+        }
         val a = assets ?: return
         val now = System.nanoTime()
-        val dt = ((now - lastTimeNs) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
+        val dt = if (lastTimeNs == 0L) 0.016f else ((now - lastTimeNs) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
         lastTimeNs = now
         spinTime += dt
 
@@ -401,12 +416,14 @@ class WeaponPreviewRenderer : GLSurfaceView.Renderer {
     }
 
     fun release() {
-        assets?.release()
+        try {
+            assets?.release()
+        } catch (_: Throwable) {}
         assets = null
         if (program != 0) {
-            if (hasCurrentGlContext()) {
+            try {
                 GLES30.glDeleteProgram(program)
-            }
+            } catch (_: Throwable) {}
             program = 0
         }
     }

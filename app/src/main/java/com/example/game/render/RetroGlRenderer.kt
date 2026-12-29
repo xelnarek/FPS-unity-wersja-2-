@@ -79,38 +79,54 @@ class RetroGlRenderer(
     private val slotRgb = FloatArray(3)
     private val eventRgb = FloatArray(3)
 
-    override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
-        release()
+    private fun initGl(forceRecreate: Boolean = false) {
+        if (forceRecreate) {
+            release()
+        }
         GLES30.glClearColor(0f, 0f, 0f, 1f)
         GLES30.glEnable(GLES30.GL_DEPTH_TEST)
         GLES30.glEnable(GLES30.GL_CULL_FACE)
         GLES30.glCullFace(GLES30.GL_BACK)
 
-        worldProgram = createProgram(WORLD_VERT, WORLD_FRAG)
-        uMvp = GLES30.glGetUniformLocation(worldProgram, "uMvp")
-        uModel = GLES30.glGetUniformLocation(worldProgram, "uModel")
-        uBaseColor = GLES30.glGetUniformLocation(worldProgram, "uBaseColor")
-        uEmissive = GLES30.glGetUniformLocation(worldProgram, "uEmissive")
-        uCamPos = GLES30.glGetUniformLocation(worldProgram, "uCamPos")
-        uFogDensity = GLES30.glGetUniformLocation(worldProgram, "uFogDensity")
-        uTex = GLES30.glGetUniformLocation(worldProgram, "uTex")
-        uLightCount = GLES30.glGetUniformLocation(worldProgram, "uLightCount")
-        uLightPosRange = GLES30.glGetUniformLocation(worldProgram, "uLightPosRange")
-        uLightColorInt = GLES30.glGetUniformLocation(worldProgram, "uLightColorInt")
-        uAlpha = GLES30.glGetUniformLocation(worldProgram, "uAlpha")
+        if (worldProgram == 0) {
+            worldProgram = createProgram(WORLD_VERT, WORLD_FRAG)
+            uMvp = GLES30.glGetUniformLocation(worldProgram, "uMvp")
+            uModel = GLES30.glGetUniformLocation(worldProgram, "uModel")
+            uBaseColor = GLES30.glGetUniformLocation(worldProgram, "uBaseColor")
+            uEmissive = GLES30.glGetUniformLocation(worldProgram, "uEmissive")
+            uCamPos = GLES30.glGetUniformLocation(worldProgram, "uCamPos")
+            uFogDensity = GLES30.glGetUniformLocation(worldProgram, "uFogDensity")
+            uTex = GLES30.glGetUniformLocation(worldProgram, "uTex")
+            uLightCount = GLES30.glGetUniformLocation(worldProgram, "uLightCount")
+            uLightPosRange = GLES30.glGetUniformLocation(worldProgram, "uLightPosRange")
+            uLightColorInt = GLES30.glGetUniformLocation(worldProgram, "uLightColorInt")
+            uAlpha = GLES30.glGetUniformLocation(worldProgram, "uAlpha")
+        }
 
-        blitProgram = createProgram(BLIT_VERT, BLIT_FRAG)
-        uBlitTex = GLES30.glGetUniformLocation(blitProgram, "uBlitTex")
-        uFlashColor = GLES30.glGetUniformLocation(blitProgram, "uFlashColor")
-        uFlashAmount = GLES30.glGetUniformLocation(blitProgram, "uFlashAmount")
-        uCrtEnabled = GLES30.glGetUniformLocation(blitProgram, "uCrtEnabled")
-        uTime = GLES30.glGetUniformLocation(blitProgram, "uTime")
-        uAberration = GLES30.glGetUniformLocation(blitProgram, "uAberration")
+        if (blitProgram == 0) {
+            blitProgram = createProgram(BLIT_VERT, BLIT_FRAG)
+            uBlitTex = GLES30.glGetUniformLocation(blitProgram, "uBlitTex")
+            uFlashColor = GLES30.glGetUniformLocation(blitProgram, "uFlashColor")
+            uFlashAmount = GLES30.glGetUniformLocation(blitProgram, "uFlashAmount")
+            uCrtEnabled = GLES30.glGetUniformLocation(blitProgram, "uCrtEnabled")
+            uTime = GLES30.glGetUniformLocation(blitProgram, "uTime")
+            uAberration = GLES30.glGetUniformLocation(blitProgram, "uAberration")
+        }
 
-        assets = ProceduralAssets()
-        createRetroFbo()
-        createBlitQuad()
+        if (assets == null) {
+            assets = ProceduralAssets()
+        }
+        if (fboId == 0) {
+            createRetroFbo()
+        }
+        if (blitVao == 0) {
+            createBlitQuad()
+        }
         lastTimeNs = System.nanoTime()
+    }
+
+    override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
+        initGl(forceRecreate = true)
     }
 
     override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
@@ -124,6 +140,10 @@ class RetroGlRenderer(
         lastTimeNs = now
 
         simulation.step(rawDt)
+
+        if (assets == null || worldProgram == 0 || fboId == 0 || blitProgram == 0 || blitVao == 0) {
+            initGl(forceRecreate = false)
+        }
 
         val a = assets ?: return
 
@@ -1385,35 +1405,36 @@ class RetroGlRenderer(
     }
 
     fun release() {
-        assets?.release()
+        try {
+            assets?.release()
+        } catch (_: Throwable) {}
         assets = null
-        val canDelete = hasCurrentGlContext()
         if (fboId != 0) {
-            if (canDelete) GLES30.glDeleteFramebuffers(1, intArrayOf(fboId), 0)
+            try { GLES30.glDeleteFramebuffers(1, intArrayOf(fboId), 0) } catch (_: Throwable) {}
             fboId = 0
         }
         if (fboColorTex != 0) {
-            if (canDelete) GLES30.glDeleteTextures(1, intArrayOf(fboColorTex), 0)
+            try { GLES30.glDeleteTextures(1, intArrayOf(fboColorTex), 0) } catch (_: Throwable) {}
             fboColorTex = 0
         }
         if (fboDepthRbo != 0) {
-            if (canDelete) GLES30.glDeleteRenderbuffers(1, intArrayOf(fboDepthRbo), 0)
+            try { GLES30.glDeleteRenderbuffers(1, intArrayOf(fboDepthRbo), 0) } catch (_: Throwable) {}
             fboDepthRbo = 0
         }
         if (worldProgram != 0) {
-            if (canDelete) GLES30.glDeleteProgram(worldProgram)
+            try { GLES30.glDeleteProgram(worldProgram) } catch (_: Throwable) {}
             worldProgram = 0
         }
         if (blitProgram != 0) {
-            if (canDelete) GLES30.glDeleteProgram(blitProgram)
+            try { GLES30.glDeleteProgram(blitProgram) } catch (_: Throwable) {}
             blitProgram = 0
         }
         if (blitVbo != 0) {
-            if (canDelete) GLES30.glDeleteBuffers(1, intArrayOf(blitVbo), 0)
+            try { GLES30.glDeleteBuffers(1, intArrayOf(blitVbo), 0) } catch (_: Throwable) {}
             blitVbo = 0
         }
         if (blitVao != 0) {
-            if (canDelete) GLES30.glDeleteVertexArrays(1, intArrayOf(blitVao), 0)
+            try { GLES30.glDeleteVertexArrays(1, intArrayOf(blitVao), 0) } catch (_: Throwable) {}
             blitVao = 0
         }
     }
