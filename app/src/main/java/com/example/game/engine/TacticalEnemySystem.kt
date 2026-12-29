@@ -629,9 +629,10 @@ internal class TacticalEnemySystem(private val host: TacticalCombatHost) {
             if (Vec3.segmentToPointDistSq(ax, ay, az, bx, by, bz, lp.pos.x, lp.pos.y, lp.pos.z) <= r * r) {
                 val wardMult = necromancerWardMultiplier(lp.pos.x, lp.pos.z)
                 val airborneCrit = if (lp.pouncing || lp.coilTimer > 0f) 1.55f else 1.0f
-                lp.hp -= d.damage * airborneCrit * wardMult
+                val closeCrit = d.weaponKind == WeaponMode.DAGGERS && (d.isHoming || host.playerPos.distanceSqTo(lp.pos) <= 5.2f * 5.2f)
+                lp.hp -= d.damage * airborneCrit * wardMult * (if (closeCrit && airborneCrit <= 1.05f) 1.2f else 1f)
                 lp.hitFlash = 1.0f
-                host.registerHitFeedback(lp.pos.x, lp.pos.y, lp.pos.z, isWeak = airborneCrit > 1.2f)
+                host.registerHitFeedback(lp.pos.x, lp.pos.y, lp.pos.z, isWeak = airborneCrit > 1.2f || closeCrit)
                 if (lp.hp <= 0f) {
                     lp.active = false
                     host.onTacticalEnemyKilled(EnemyKind.SHADOW_LEAPER)
@@ -673,9 +674,10 @@ internal class TacticalEnemySystem(private val host: TacticalCombatHost) {
             val r = b.radius + extraR
             if (Vec3.segmentToPointDistSq(ax, ay, az, bx, by, bz, b.pos.x, b.pos.y, b.pos.z) <= r * r) {
                 val wardMult = necromancerWardMultiplier(b.pos.x, b.pos.z)
-                b.hp -= d.damage * wardMult
+                val coreCrit = b.phase >= 2 || by >= b.pos.y - 0.15f
+                b.hp -= d.damage * wardMult * (if (coreCrit && b.phase == 1) 1.2f else 1f)
                 b.hitFlash = 1.0f
-                host.registerHitFeedback(bx, by, bz, isWeak = b.phase >= 2)
+                host.registerHitFeedback(bx, by, bz, isWeak = coreCrit)
                 if (b.hp <= 0f) {
                     defeatBoss(b, d)
                 }

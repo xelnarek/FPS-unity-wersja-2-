@@ -1261,23 +1261,33 @@ private fun MicroCrosshair(
     homingLocked: Boolean,
     modifier: Modifier = Modifier
 ) {
-    Canvas(modifier = modifier.size(32.dp)) {
+    Canvas(modifier = modifier.size(38.dp)) {
         val cx = size.width * 0.5f
         val cy = size.height * 0.5f
         val gap = 4.dp.toPx() + shotPulse * 3.dp.toPx()
         val arm = 3.dp.toPx()
         val col = when {
-            weakPulse > 0.1f -> BloodGem
+            weakPulse > 0.08f -> BloodGem
             hitPulse > 0.1f -> InfernalGold
             homingLocked -> HomingViolet
             else -> BoneIvory.copy(alpha = 0.85f)
         }
-        val stroke = if (hitPulse > 0.1f || weakPulse > 0.1f) 2.dp.toPx() else 1.2.dp.toPx()
+        val stroke = if (hitPulse > 0.1f || weakPulse > 0.08f) 2.2.dp.toPx() else 1.2.dp.toPx()
         drawLine(col, Offset(cx - gap - arm, cy), Offset(cx - gap, cy), strokeWidth = stroke)
         drawLine(col, Offset(cx + gap, cy), Offset(cx + gap + arm, cy), strokeWidth = stroke)
         drawLine(col, Offset(cx, cy - gap - arm), Offset(cx, cy - gap), strokeWidth = stroke)
         drawLine(col, Offset(cx, cy + gap), Offset(cx, cy + gap + arm), strokeWidth = stroke)
-        drawCircle(col, radius = 1.1.dp.toPx(), center = Offset(cx, cy))
+        if (weakPulse > 0.05f) {
+            val critCol = InfernalGold.copy(alpha = weakPulse.coerceIn(0f, 1f))
+            val cGap = 3.5.dp.toPx() + (1f - weakPulse) * 4.dp.toPx()
+            val cArm = 4.5.dp.toPx() + weakPulse * 2.dp.toPx()
+            val cStroke = 2.0.dp.toPx()
+            drawLine(critCol, Offset(cx - cGap - cArm, cy - cGap - cArm), Offset(cx - cGap, cy - cGap), strokeWidth = cStroke)
+            drawLine(critCol, Offset(cx + cGap, cy + cGap), Offset(cx + cGap + cArm, cy + cGap + cArm), strokeWidth = cStroke)
+            drawLine(critCol, Offset(cx + cGap, cy - cGap), Offset(cx + cGap + cArm, cy - cGap - cArm), strokeWidth = cStroke)
+            drawLine(critCol, Offset(cx - cGap - cArm, cy + cGap + cArm), Offset(cx - cGap, cy + cGap), strokeWidth = cStroke)
+        }
+        drawCircle(col, radius = if (weakPulse > 0.1f) 1.6.dp.toPx() else 1.1.dp.toPx(), center = Offset(cx, cy))
     }
 }
 

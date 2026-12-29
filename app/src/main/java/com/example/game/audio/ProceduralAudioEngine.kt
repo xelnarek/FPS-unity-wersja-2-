@@ -39,7 +39,8 @@ class ProceduralAudioEngine {
         ARMOR_CRUNCH,
         GEM_SHATTER,
         CENTIPEDE_SPLIT,
-        ENRAGE_STING
+        ENRAGE_STING,
+        CRIT_HIT
     }
 
     private class Voice {
@@ -223,6 +224,17 @@ class ProceduralAudioEngine {
     fun playHitTick(streak: Int) {
         val f = 980f + streak.coerceAtMost(18) * 65f
         spawnVoice(VoiceKind.HIT_TICK, 0.042f, f, 0.22f, 0f)
+    }
+
+    fun playCritHit(wx: Float, wy: Float, wz: Float, streak: Int) {
+        val pitchBoost = 1f + streak.coerceAtMost(14) * 0.03f
+        spawnVoice(
+            kind = VoiceKind.CRIT_HIT,
+            duration = 0.16f,
+            freq = 1280f * pitchBoost,
+            gain = (0.34f + attenOf(wx, wy, wz) * 0.22f).coerceAtMost(0.54f),
+            pan = panOf(wx, wz) * 0.65f
+        )
     }
 
     fun playEnemyDeflect(wx: Float, wy: Float, wz: Float) {
@@ -644,6 +656,17 @@ class ProceduralAudioEngine {
                 val horn = sin(v.phase) * 0.52f + sin(v.phase2) * 0.34f + sin(v.phase3) * 0.28f
                 val envEnrage = (sin(t * PI.toFloat()).coerceAtLeast(0f)) * (1f - t * 0.25f)
                 (horn + grit) * envEnrage * v.gain
+            }
+            VoiceKind.CRIT_HIT -> {
+                // Sharp metallic blade slash + visceral low-mid punch
+                val f1 = v.baseFreq * (1f + 0.18f * (1f - t))
+                v.phase += TWO_PI * f1 * dt
+                v.phase2 += TWO_PI * (f1 * 1.498f) * dt
+                v.phase3 += TWO_PI * (155f * exp(-t * 4.5f)) * dt
+                val slash = (rng.nextFloat() * 2f - 1f) * (if (t < 0.22f) 0.45f else 0.08f)
+                val ring = sin(v.phase) * 0.42f + sin(v.phase2) * 0.36f
+                val thump = sin(v.phase3) * 0.45f * exp(-t * 7f)
+                (ring * exp(-t * 6.5f) + slash * exp(-t * 9f) + thump) * v.gain
             }
             VoiceKind.NONE -> 0f
         }

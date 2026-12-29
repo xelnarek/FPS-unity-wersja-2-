@@ -399,6 +399,12 @@ class GameSimulation(
     private var daggerJumpFlash = 0f
     private var isHomingTargetLocked = false
     private var shotPulse = 0f
+    var critPulse = 0f
+        private set
+    var critSlashDir = 1f
+        private set
+    private var critFeedbackCooldown = 0f
+    private var critVisualCooldown = 0f
 
     private var daggerCursor = 0
     private var sparkCursor = 0
@@ -546,6 +552,10 @@ class GameSimulation(
         weakPointPulse = 0f
         daggerJumpFlash = 0f
         shotPulse = 0f
+        critPulse = 0f
+        critSlashDir = 1f
+        critFeedbackCooldown = 0f
+        critVisualCooldown = 0f
         isHomingTargetLocked = false
         comboCount = 0
         comboTimer = 0f
@@ -669,6 +679,9 @@ class GameSimulation(
         weakPointPulse = (weakPointPulse - realDt * 4.2f).coerceAtLeast(0f)
         daggerJumpFlash = (daggerJumpFlash - realDt * 3.0f).coerceAtLeast(0f)
         shotPulse = (shotPulse - realDt * 8.0f).coerceAtLeast(0f)
+        critPulse = (critPulse - realDt * 5.4f).coerceAtLeast(0f)
+        if (critFeedbackCooldown > 0f) critFeedbackCooldown = (critFeedbackCooldown - realDt).coerceAtLeast(0f)
+        if (critVisualCooldown > 0f) critVisualCooldown = (critVisualCooldown - realDt).coerceAtLeast(0f)
 
         if (hitStreakResetTimer > 0f) {
             hitStreakResetTimer -= realDt
@@ -888,6 +901,7 @@ class GameSimulation(
         ) {
             if (!wasGrounded && playerVel.y <= -5.5f) {
                 spawnBurst(playerPos.x, 0.12f, playerPos.z, 5, 0.9f, 0.45f, 0.15f, 3.8f)
+                spawnSmokePlume(playerPos.x, 0.16f, playerPos.z, 3, 0.35f, 0.25f, 0.22f, scale = 0.26f, speed = 2.6f)
             }
             playerPos.y = GameConstants.PLAYER_EYE_HEIGHT
             playerVel.y = 0f
@@ -1054,6 +1068,7 @@ class GameSimulation(
             daggerJumpFlash = 1.0f
             haptics?.daggerJump()
             spawnBurst(playerPos.x, playerPos.y - 1.6f, playerPos.z, 10, 0.25f, 0.9f, 1.0f, 7f)
+            spawnSmokePlume(playerPos.x, playerPos.y - 1.4f, playerPos.z, 4, 0.25f, 0.72f, 0.92f, scale = 0.32f, speed = 3.2f)
         }
     }
 
@@ -1114,6 +1129,7 @@ class GameSimulation(
         handGlowPulse = 0.8f
         muzzleFlashPulse = 1.0f
         shotPulse = 1.0f
+        spawnSmokePlume(muzzlePos.x, muzzlePos.y, muzzlePos.z, 2, 0.65f, 0.32f, 0.15f, scale = 0.20f, speed = 2.1f)
 
         // Dagger Jump: firing Shotgun downward (dot(lookDir, down) > 0.42)
         val dotDown = -lookDir.y
@@ -1129,6 +1145,7 @@ class GameSimulation(
             cameraShake = (cameraShake + 0.25f).coerceAtMost(1.0f)
             haptics?.daggerJump()
             spawnBurst(playerPos.x, playerPos.y - 1.6f, playerPos.z, 12, 1f, 0.55f, 0.1f, 7f)
+            spawnSmokePlume(playerPos.x, playerPos.y - 1.4f, playerPos.z, 4, 0.72f, 0.38f, 0.14f, scale = 0.34f, speed = 3.2f)
         }
 
         // Physical radial push on nearby lying gems in front cone
@@ -1572,9 +1589,12 @@ class GameSimulation(
             val r = cu.radius + extraR
             val dSq = Vec3.segmentToPointDistSq(ax, ay, az, bx, by, bz, cu.pos.x, cu.pos.y, cu.pos.z)
             if (dSq <= r * r) {
-                cu.hp -= d.damage
+                val closeCrit = d.weaponKind == WeaponMode.DAGGERS &&
+                    (d.isHoming || playerPos.distanceSqTo(cu.pos) <= 5.2f * 5.2f)
+                val dmgApplied = if (closeCrit) d.damage * 1.25f else d.damage
+                cu.hp -= dmgApplied
                 cu.hitFlash = 1.0f
-                registerHit(cu.pos.x, cu.pos.y, cu.pos.z, isWeak = false)
+                registerHit(cu.pos.x, cu.pos.y, cu.pos.z, isWeak = closeCrit)
                 if (cu.hp <= 0f) {
                     cu.active = false
                     totalKills++
@@ -1621,9 +1641,11 @@ class GameSimulation(
             val r = sk.radius + extraR
             val dSq = Vec3.segmentToPointDistSq(ax, ay, az, bx, by, bz, sk.pos.x, sk.pos.y, sk.pos.z)
             if (dSq <= r * r) {
-                sk.hp -= d.damage
+                val closeCrit = d.weaponKind == WeaponMode.DAGGERS &&
+                    (d.isHoming || playerPos.distanceSqTo(sk.pos) <= 4.8f * 4.8f)
+                sk.hp -= if (closeCrit) d.damage * 1.3f else d.damage
                 sk.hitFlash = 1f
-                registerHit(sk.pos.x, sk.pos.y, sk.pos.z, isWeak = false)
+                registerHit(sk.pos.x, sk.pos.y, sk.pos.z, isWeak = closeCrit)
                 if (sk.hp <= 0f) {
                     sk.active = false
                     totalKills++
@@ -1633,6 +1655,7 @@ class GameSimulation(
                     haptics?.enemyKill(heavy = false)
                     audio.playEnemyDeath(sk.pos.x, sk.pos.y, sk.pos.z, heavy = false)
                     spawnBurst(sk.pos.x, sk.pos.y, sk.pos.z, 12, 1f, 0.35f, 0.1f, 8f)
+                    spawnSmokePlume(sk.pos.x, sk.pos.y, sk.pos.z, 2, 0.55f, 0.25f, 0.12f, scale = 0.28f)
                     spawnFinisherExplosion(sk.pos.x, sk.pos.y, sk.pos.z, 1f, 0.42f, 0.12f, heavy = false)
                     dropGems(sk.pos.x, sk.pos.y, sk.pos.z, 1)
                     maybeDropPowerUp(sk.pos.x, sk.pos.y, sk.pos.z, chance = 0.04f)
@@ -1795,12 +1818,33 @@ class GameSimulation(
         audio.playEnemyHit(wx, wy, wz)
         audio.playHitTick(hitStreak)
         if (isWeak) {
-            spawnBurst(wx, wy, wz, 5, 1f, 0.15f, 0.15f, 6.2f)
-            spawnImpactRing(wx, wy, wz, 1.0f, 0.25f, 0.14f, scale = 0.65f, life = 0.22f)
-            spawnDirectionalStreaks(wx, wy, wz, 5, 1.0f, 0.45f, 0.15f, 14.5f)
+            weakPointPulse = 1.0f
+            critPulse = 1.0f
+            spawnBurst(wx, wy, wz, 6, 1f, 0.18f, 0.14f, 7.2f)
+            spawnBloodSpray(wx, wy, wz, count = 6, speed = 8.6f, scaleBoost = 1.15f)
+            if (critVisualCooldown <= 0f) {
+                critVisualCooldown = 0.042f
+                critSlashDir = -critSlashDir
+                spawnCritSlash(wx, wy, wz, 1.0f, 0.78f, 0.24f, scale = 1.05f)
+                spawnImpactRing(wx, wy, wz, 1.0f, 0.25f, 0.14f, scale = 0.72f, life = 0.24f)
+                spawnDirectionalStreaks(wx, wy, wz, 7, 1.0f, 0.62f, 0.18f, 16.5f)
+                spawnSmokePlume(wx, wy, wz, 2, 0.48f, 0.14f, 0.10f, scale = 0.28f, speed = 2.4f)
+            }
+            if (critFeedbackCooldown <= 0f) {
+                critFeedbackCooldown = 0.075f
+                hitstopRealTimer = maxOf(hitstopRealTimer, 0.022f)
+                cameraShake = (cameraShake + 0.24f).coerceAtMost(1.0f)
+                recoilKick = (recoilKick + 0.20f).coerceAtMost(0.85f)
+                audio.playCritHit(wx, wy, wz, hitStreak)
+                haptics?.critHit()
+            }
         } else {
             spawnBurst(wx, wy, wz, 3, 1f, 0.72f, 0.32f, 4.5f)
-            spawnDirectionalStreaks(wx, wy, wz, 2, 1.0f, 0.76f, 0.32f, 10.5f)
+            spawnBloodSpray(wx, wy, wz, count = 2, speed = 5.8f, scaleBoost = 0.85f)
+            spawnDirectionalStreaks(wx, wy, wz, 2, 1f, 0.76f, 0.32f, 10.5f)
+            if (rng.nextFloat() < 0.45f) {
+                spawnSmokePlume(wx, wy, wz, 1, 0.35f, 0.24f, 0.22f, scale = 0.18f, speed = 1.6f)
+            }
         }
     }
 
@@ -2946,6 +2990,110 @@ class GameSimulation(
         }
     }
 
+    private fun spawnBloodSpray(
+        x: Float, y: Float, z: Float,
+        count: Int,
+        speed: Float,
+        scaleBoost: Float = 1f
+    ) {
+        for (i in 0 until count) {
+            val s = sparks[sparkCursor]
+            sparkCursor = (sparkCursor + 1) % sparks.size
+            val ang = rng.nextFloat() * (2f * PI.toFloat())
+            val hSpd = speed * (0.35f + rng.nextFloat() * 0.75f)
+            val vx = cos(ang) * hSpd
+            val vy = speed * (0.18f + rng.nextFloat() * 0.62f)
+            val vz = sin(ang) * hSpd
+            val len = sqrt(vx * vx + vy * vy + vz * vz).coerceAtLeast(0.01f)
+            s.active = true
+            s.fxKind = 3
+            s.pos.set(x, y, z)
+            s.vel.set(vx, vy, vz)
+            s.r = 0.78f + rng.nextFloat() * 0.22f
+            s.g = 0.03f + rng.nextFloat() * 0.05f
+            s.b = 0.04f + rng.nextFloat() * 0.06f
+            s.scale = (0.09f + rng.nextFloat() * 0.07f) * scaleBoost
+            s.maxLife = 0.55f + rng.nextFloat() * 0.45f
+            s.life = s.maxLife
+            s.style = TrailStyle.RIBBON
+            s.dirX = vx / len
+            s.dirY = vy / len
+            s.dirZ = vz / len
+            s.spinPhase = rng.nextFloat() * 360f
+        }
+    }
+
+    private fun spawnBloodSplat(x: Float, z: Float, scale: Float) {
+        val s = sparks[sparkCursor]
+        sparkCursor = (sparkCursor + 1) % sparks.size
+        s.active = true
+        s.fxKind = 4
+        s.pos.set(x, 0.038f + rng.nextFloat() * 0.012f, z)
+        s.vel.set(0f, 0f, 0f)
+        s.r = 0.64f + rng.nextFloat() * 0.22f
+        s.g = 0.02f + rng.nextFloat() * 0.03f
+        s.b = 0.03f + rng.nextFloat() * 0.04f
+        s.scale = scale.coerceIn(0.18f, 0.72f)
+        s.maxLife = 1.65f + rng.nextFloat() * 0.95f
+        s.life = s.maxLife
+        s.style = TrailStyle.NONE
+        s.dirX = 0f; s.dirY = 1f; s.dirZ = 0f
+        s.spinPhase = rng.nextFloat() * 360f
+    }
+
+    private fun spawnSmokePlume(
+        x: Float, y: Float, z: Float,
+        count: Int,
+        r: Float, g: Float, b: Float,
+        scale: Float = 0.34f,
+        speed: Float = 2.6f
+    ) {
+        for (i in 0 until count) {
+            val s = sparks[sparkCursor]
+            sparkCursor = (sparkCursor + 1) % sparks.size
+            s.active = true
+            s.fxKind = 5
+            s.pos.set(
+                x + (rng.nextFloat() - 0.5f) * 0.48f,
+                y + (rng.nextFloat() - 0.3f) * 0.28f,
+                z + (rng.nextFloat() - 0.5f) * 0.48f
+            )
+            s.vel.set(
+                (rng.nextFloat() - 0.5f) * speed,
+                1.05f + rng.nextFloat() * speed * 0.65f,
+                (rng.nextFloat() - 0.5f) * speed
+            )
+            s.r = r; s.g = g; s.b = b
+            s.scale = scale * (0.78f + rng.nextFloat() * 0.48f)
+            s.maxLife = 0.52f + rng.nextFloat() * 0.38f
+            s.life = s.maxLife
+            s.style = TrailStyle.SMOKE
+            s.dirX = 0f; s.dirY = 1f; s.dirZ = 0f
+            s.spinPhase = rng.nextFloat() * 360f
+        }
+    }
+
+    private fun spawnCritSlash(
+        x: Float, y: Float, z: Float,
+        r: Float, g: Float, b: Float,
+        scale: Float = 1.0f
+    ) {
+        val s = sparks[sparkCursor]
+        sparkCursor = (sparkCursor + 1) % sparks.size
+        s.active = true
+        s.fxKind = 6
+        s.pos.set(x, y, z)
+        s.vel.set(0f, 0.35f, 0f)
+        s.r = r; s.g = g; s.b = b
+        s.scale = scale
+        s.maxLife = 0.22f
+        s.life = s.maxLife
+        s.style = TrailStyle.RIBBON
+        // Tilt slightly toward camera direction for crisp 3D slash silhouette
+        s.dirX = lookDir.x; s.dirY = lookDir.y; s.dirZ = lookDir.z
+        s.spinPhase = rng.nextFloat() * 360f
+    }
+
     private fun spawnFinisherExplosion(
         x: Float, y: Float, z: Float,
         r: Float, g: Float, b: Float,
@@ -2954,6 +3102,7 @@ class GameSimulation(
         spawnImpactRing(x, y, z, r, g, b, scale = if (heavy) 1.35f else 0.78f, life = if (heavy) 0.42f else 0.28f)
         if (heavy) {
             spawnImpactRing(x, y + 0.15f, z, 1.0f, 0.85f, 0.42f, scale = 0.90f, life = 0.30f)
+            spawnCritSlash(x, y, z, 1.0f, 0.82f, 0.34f, scale = 1.55f)
         }
         spawnDirectionalStreaks(
             x, y, z,
@@ -2961,23 +3110,19 @@ class GameSimulation(
             r = r, g = g, b = b,
             speed = if (heavy) 21f else 14f
         )
-        // Dark smoke shock puff for contrast
-        val puffs = if (heavy) 5 else 2
-        for (i in 0 until puffs) {
-            val s = sparks[sparkCursor]
-            sparkCursor = (sparkCursor + 1) % sparks.size
-            s.active = true
-            s.fxKind = 0
-            s.pos.set(x + (rng.nextFloat() - 0.5f) * 0.6f, y, z + (rng.nextFloat() - 0.5f) * 0.6f)
-            s.vel.set((rng.nextFloat() - 0.5f) * 3.5f, 1.6f + rng.nextFloat() * 2.2f, (rng.nextFloat() - 0.5f) * 3.5f)
-            s.r = r * 0.6f; s.g = g * 0.6f; s.b = b * 0.6f
-            s.scale = if (heavy) 0.42f else 0.26f
-            s.maxLife = if (heavy) 0.55f else 0.38f
-            s.life = s.maxLife
-            s.style = TrailStyle.SMOKE
-            s.dirX = 0f; s.dirY = 1f; s.dirZ = 0f
-            s.spinPhase = rng.nextFloat() * 360f
+        // Dynamic blood spray + floor splatter decals
+        if (y <= 4.5f) {
+            spawnBloodSplat(x, z, if (heavy) 0.64f else 0.38f)
         }
+        spawnBloodSpray(x, y, z, count = if (heavy) 14 else 7, speed = if (heavy) 11.5f else 8.2f, scaleBoost = if (heavy) 1.25f else 1.0f)
+        // Volumetric billowing smoke plumes
+        spawnSmokePlume(
+            x, y, z,
+            count = if (heavy) 7 else 4,
+            r = r * 0.52f, g = g * 0.44f, b = b * 0.44f,
+            scale = if (heavy) 0.52f else 0.32f,
+            speed = if (heavy) 4.0f else 2.6f
+        )
     }
 
     private fun spawnTrailParticle(
@@ -3036,6 +3181,7 @@ class GameSimulation(
     }
 
     private fun updateSparks(dt: Float) {
+        val arenaRSq = (GameConstants.ARENA_RADIUS - 0.4f) * (GameConstants.ARENA_RADIUS - 0.4f)
         for (s in sparks) {
             if (!s.active) continue
             s.life -= dt
@@ -3049,6 +3195,44 @@ class GameSimulation(
                     s.vel.x *= (1f - 3.6f * dt).coerceAtLeast(0f)
                     s.vel.y *= (1f - 3.6f * dt).coerceAtLeast(0f)
                     s.vel.z *= (1f - 3.6f * dt).coerceAtLeast(0f)
+                }
+                3 -> {
+                    // Ballistic blood droplet: gravity + drag + velocity alignment + floor splat conversion
+                    s.vel.y -= 24.0f * dt
+                    s.vel.x *= (1f - 1.5f * dt).coerceAtLeast(0f)
+                    s.vel.z *= (1f - 1.5f * dt).coerceAtLeast(0f)
+                    s.pos.addScaled(s.vel, dt)
+                    val len = sqrt(s.vel.x * s.vel.x + s.vel.y * s.vel.y + s.vel.z * s.vel.z).coerceAtLeast(0.01f)
+                    s.dirX = s.vel.x / len
+                    s.dirY = s.vel.y / len
+                    s.dirZ = s.vel.z / len
+                    if (s.pos.y <= 0.045f && s.vel.y < 0f && (s.pos.x * s.pos.x + s.pos.z * s.pos.z) <= arenaRSq) {
+                        s.fxKind = 4
+                        s.pos.y = 0.036f + rng.nextFloat() * 0.014f
+                        s.vel.set(0f, 0f, 0f)
+                        s.scale = (s.scale * 2.55f).coerceIn(0.20f, 0.62f)
+                        s.maxLife = 1.55f + rng.nextFloat() * 0.90f
+                        s.life = s.maxLife
+                        s.spinPhase = rng.nextFloat() * 360f
+                    }
+                    continue
+                }
+                4 -> {
+                    // Static floor blood puddle
+                    continue
+                }
+                5 -> {
+                    // Volumetric dynamic smoke plume with thermal rise & curl turbulence
+                    s.vel.y += 2.3f * dt
+                    s.vel.x += cos(s.spinPhase * 0.04f) * 1.5f * dt
+                    s.vel.z += sin(s.spinPhase * 0.04f) * 1.5f * dt
+                    s.vel.x *= (1f - 2.3f * dt).coerceAtLeast(0f)
+                    s.vel.z *= (1f - 2.3f * dt).coerceAtLeast(0f)
+                    s.spinPhase += 125f * dt
+                }
+                6 -> {
+                    // 3D Critical Slash X-arc
+                    s.spinPhase += 180f * dt
                 }
                 else -> when (s.style) {
                     TrailStyle.EMBERS -> s.vel.y -= 10f * dt

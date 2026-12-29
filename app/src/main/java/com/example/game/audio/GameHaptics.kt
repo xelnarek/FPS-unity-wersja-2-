@@ -38,6 +38,8 @@ class GameHaptics(context: Context) {
 
     fun armorHit() = pulse(durationMs = 16L, amplitude = 115)
 
+    fun critHit() = pulse(durationMs = 24L, amplitude = 215)
+
     fun gemCrack() = pulse(durationMs = 26L, amplitude = 185)
 
     fun centipedeSplit() {
